@@ -85,22 +85,34 @@ class WindowsGlobalHotkey(QAbstractNativeEventFilter):
             self._installed = True
 
     @staticmethod
+    def _enum_int(value):
+        """把 Qt 枚举或标志值转成整数；新版 KeyboardModifier 不能直接 int()，老版可以。"""
+        return int(getattr(value, "value", value))
+
+    @staticmethod
     def _parse(sequence_text):
         """将 QKeySequence 文本转换为 RegisterHotKey 的修饰键和虚拟键码。"""
         sequence = QKeySequence(sequence_text)
-        if sequence.count() != 1 or sequence[0] == 0:
+        if sequence.count() != 1:
             raise ValueError("快捷键必须是一组非空组合键，例如 Alt+Shift+F。")
-        value = int(sequence[0])
+        first = sequence[0]
+        # 新版 PySide6 的索引返回 QKeyCombination，老版返回 int，统一成整数键值后走同一套换算。
+        if hasattr(first, "key") and hasattr(first, "keyboardModifiers"):
+            value = WindowsGlobalHotkey._enum_int(first.key()) | WindowsGlobalHotkey._enum_int(first.keyboardModifiers())
+        else:
+            value = int(first)
+        if value == 0:
+            raise ValueError("快捷键必须是一组非空组合键，例如 Alt+Shift+F。")
         modifiers = 0
-        if value & int(Qt.AltModifier):
+        if value & WindowsGlobalHotkey._enum_int(Qt.AltModifier):
             modifiers |= MOD_ALT
-        if value & int(Qt.ControlModifier):
+        if value & WindowsGlobalHotkey._enum_int(Qt.ControlModifier):
             modifiers |= MOD_CONTROL
-        if value & int(Qt.ShiftModifier):
+        if value & WindowsGlobalHotkey._enum_int(Qt.ShiftModifier):
             modifiers |= MOD_SHIFT
-        if value & int(Qt.MetaModifier):
+        if value & WindowsGlobalHotkey._enum_int(Qt.MetaModifier):
             modifiers |= MOD_WIN
-        key = value & ~int(Qt.KeyboardModifierMask)
+        key = value & ~WindowsGlobalHotkey._enum_int(Qt.KeyboardModifierMask)
         key = WindowsGlobalHotkey._virtual_key_code(key)
         if key <= 0:
             raise ValueError("快捷键必须包含一个普通按键。")

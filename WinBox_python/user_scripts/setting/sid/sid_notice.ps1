@@ -1,6 +1,6 @@
 ﻿param([switch]$SelfTest, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
-$intro = '30 秒后将调用 SID 修改工具，工具将注销当前登录并修改 SID。'
+$intro = '15 秒后将调用 SID 修改工具，工具将注销当前登录并修改 SID。'
 $instructions = @(
     '注销后什么都不要点，也不要手动登录、重启或关机。',
     '请耐心等待系统自动重启，重启完成后再登录。'
@@ -85,7 +85,7 @@ try {
     if (-not $fontReady) {
         Write-Host '当前终端不支持自动放大字号，已保留醒目颜色提醒。' -ForegroundColor Yellow
     }
-    & "$env:SystemRoot\System32\timeout.exe" /t 30 /nobreak
+    & "$env:SystemRoot\System32\timeout.exe" /t 15 /nobreak
     if ($LASTEXITCODE -ne 0) { throw 'Countdown did not finish. SID operation was not started.' }
 } catch {
     [Console]::Error.WriteLine('SID reminder failed: ' + $_.Exception.Message)

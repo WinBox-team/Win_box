@@ -65,32 +65,68 @@ cls
 :mima
 set "userpassword1="
 set "userpassword2="
+echo ============================================================
+echo   更改账户密码 — 标准帐户（%StdUser%）
+echo ============================================================
 echo.
-set /p userpassword1=请输入标准帐户密码（直接回车跳过）：
+echo 温馨提示：新密码要求包含英文大小写字母、数字和符号，
+echo 其中符号请使用 . - _ @ # $ + =，其他符号不支持。
+echo.
+set /p userpassword1=请输入新的标准帐户密码（直接按回车键则跳过该步骤）：
 if not defined userpassword1 (echo WINBOX_PASSWORD_UNCHANGED>C:\user.txt & goto :glymima)
+call :checkpwd userpassword1
+if errorlevel 1 (echo.密码含有不支持的字符，请重新输入一个密码。 & goto mima)
 echo.
-set /p userpassword2=请再次输入标准帐户密码：
-if "%userpassword1%"=="%userpassword2%" (echo. & echo 你输入的密码是：%userpassword1%，确认请按回车键 & pause >nul & echo %userpassword1% >C:\user.txt) else (echo 输入密码前后不一致，请重新输入 & set userpassword1= & set userpassword2= & goto mima)
+set /p userpassword2=请再次输入新的标准帐户密码：
+if not "%userpassword1%"=="%userpassword2%" (echo 两次输入的密码不一致，请重新输入 & set userpassword1= & set userpassword2= & goto mima)
+:std_confirm
+echo.
+echo 你输入的新密码是：%userpassword1%（屏幕上会明文显示，请注意周围无人）
+echo.
+set "confirminput=Y"
+set /p confirminput=确认修改请输入 Y 或按回车键，想撤回重新输入请按 N：
+call :checkconfirm confirminput
+if errorlevel 1 (echo 只能输入 Y 或 N（或直接回车确认）。 & goto std_confirm)
+if /i "%confirminput%"=="N" (echo 已撤回，请重新输入密码。 & set userpassword1= & set userpassword2= & goto mima)
+echo %userpassword1% >C:\user.txt
 
 ::修改标准账户密码
 net user %StdUser% %userpassword1% >nul
-if not %errorlevel% == 0  (echo.请重新输入复杂一些的密码! & goto mima)
+if not %errorlevel% == 0  (echo.Windows 拒绝了该密码，请换更复杂的（如至少 10位、含大小写字母和数字和符号） & goto mima)
 
 cls
 :glymima
 set "adminpassword1="
 set "adminpassword2="
+echo ============================================================
+echo   更改账户密码 — 管理员帐户（%AdminUser%）
+echo ============================================================
 echo.
-set /p adminpassword1=请输入管理员密码（直接回车跳过）：
+echo 温馨提示：新密码要求包含英文大小写字母、数字和符号，
+echo 其中符号请使用 . - _ @ # $ + =，其他符号不支持。
+echo.
+set /p adminpassword1=请输入新的管理员密码（直接按回车键则跳过该步骤）：
 if not defined adminpassword1 (echo WINBOX_PASSWORD_UNCHANGED>C:\admin.txt & goto :password_done)
+call :checkpwd adminpassword1
+if errorlevel 1 (echo.密码含有不支持的字符，请重新输入一个密码。 & goto glymima)
 echo.
-set /p adminpassword2=请再次输入管理员密码：
-if "%adminpassword1%"=="%adminpassword2%" (echo. & echo 你输入的密码是：%adminpassword1%，确认请按回车键 & pause >nul & echo %adminpassword1% >C:\admin.txt) else (echo 输入密码前后不一致，请重新输入 & set adminpassword1= & set adminpassword2= & goto glymima)
+set /p adminpassword2=请再次输入新的管理员密码：
+if not "%adminpassword1%"=="%adminpassword2%" (echo 两次输入的密码不一致，请重新输入 & set adminpassword1= & set adminpassword2= & goto glymima)
+:admin_confirm
+echo.
+echo 你输入的新密码是：%adminpassword1%（屏幕上会明文显示，请注意周围无人）
+echo.
+set "confirminput=Y"
+set /p confirminput=确认修改请输入 Y 或按回车键，想撤回重新输入请按 N：
+call :checkconfirm confirminput
+if errorlevel 1 (echo 只能输入 Y 或 N（或直接回车确认）。 & goto admin_confirm)
+if /i "%confirminput%"=="N" (echo 已撤回，请重新输入密码。 & set adminpassword1= & set adminpassword2= & goto glymima)
+echo %adminpassword1% >C:\admin.txt
 
 
 ::修改管理员账户密码
 net user %AdminUser% %adminpassword1% >nul
-if not %errorlevel% == 0  (echo.请重新输入复杂一些的密码! & goto glymima)
+if not %errorlevel% == 0  (echo.Windows 拒绝了该密码，请换更复杂的（如至少 10位、含大小写字母和数字和符号） & goto glymima)
 
 :password_done
 cls
@@ -504,3 +540,28 @@ goto :eof
 
 
 :eof
+
+
+:checkpwd
+rem 校验密码变量（参数为变量名）：只允许大小写字母、数字和 . - _ @ # $ + =。
+rem 返回 errorlevel 0 表示可用，1 表示含不支持的字符。
+set %~1 > "%temp%\winbox_pwd_check.txt"
+findstr /r /c:"^%~1=[A-Za-z0-9._@#$\+=-]*$" "%temp%\winbox_pwd_check.txt" >nul
+if errorlevel 1 (
+    del /f /q "%temp%\winbox_pwd_check.txt" >nul 2>&1
+    exit /b 1
+)
+del /f /q "%temp%\winbox_pwd_check.txt" >nul 2>&1
+exit /b 0
+
+:checkconfirm
+rem 校验确认输入（参数为变量名）：只允许空、Y、y、N、n。
+rem 返回 errorlevel 0 表示可用，1 表示含其他字符。
+set %~1 > "%temp%\winbox_confirm_check.txt"
+findstr /r /c:"^%~1=[YyNn]*$" "%temp%\winbox_confirm_check.txt" >nul
+if errorlevel 1 (
+    del /f /q "%temp%\winbox_confirm_check.txt" >nul 2>&1
+    exit /b 1
+)
+del /f /q "%temp%\winbox_confirm_check.txt" >nul 2>&1
+exit /b 0
