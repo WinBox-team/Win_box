@@ -8,9 +8,14 @@ echo   解除软件安装限制
 echo ==========================================
 echo.
 
-net session >nul 2>&1
-if %errorlevel% neq 0 (
-    echo 错误：请以管理员身份运行
+powershell.exe -NoProfile -NonInteractive -Command "try { $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent()); if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 } else { exit 1 } } catch { Write-Error $_; exit 2 }"
+if errorlevel 2 (
+    echo ERROR: Unable to check administrator privileges. See the error above.
+    pause
+    exit /b 2
+)
+if errorlevel 1 (
+    echo ERROR: This window is not elevated. Run Command Prompt as administrator first.
     pause
     exit /b 1
 )

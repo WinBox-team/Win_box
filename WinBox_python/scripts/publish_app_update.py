@@ -315,12 +315,8 @@ def main(argv=None):
                   ("CLOUDFLARE_ACCOUNT_ID", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN")}))
             print("Signing key saved:", bool(read_credential("ED25519_PRIVATE_KEY")))
         elif args.command == "save-credentials":
-            import getpass
-            for name in ("CLOUDFLARE_ACCOUNT_ID", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN"):
-                value = getpass.getpass(name + " (blank keeps current): ")
-                if value:
-                    save_credential(name, value)
-            print("Publisher credentials saved securely")
+            from scripts.publisher_setup_dialog import main as setup_credentials
+            return setup_credentials()
         elif args.command == "login":
             print(wrangler("login", "--browser=false", "--use-keyring", "--scopes",
                            "account:read", "user:read", "workers:write", "workers_scripts:write", interactive=True))

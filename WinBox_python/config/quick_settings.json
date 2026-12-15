@@ -122,7 +122,7 @@
       "notes": "通过本地组策略禁止普通用户安装软件、禁用 Windows Installer，并限制补丁安装。修改后会强制刷新组策略，适合受控设备。",
       "arguments": "",
       "working_dir": "",
-      "admin_required": false,
+      "admin_required": true,
       "sort_order": 8
     },
     {
@@ -135,7 +135,7 @@
       "notes": "撤销软件与驱动安装限制，恢复 Windows Installer，并关闭相关软件限制策略。执行后会刷新组策略，部分状态可能需要重启。",
       "arguments": "",
       "working_dir": "",
-      "admin_required": false,
+      "admin_required": true,
       "sort_order": 9
     },
     {
