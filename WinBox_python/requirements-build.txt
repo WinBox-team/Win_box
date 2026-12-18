@@ -1,4 +1,4 @@
-# WinBox 发布构建依赖（Python 3.10.11）。请在干净虚拟环境中安装后运行 scripts/build_release.py。
+# WinBox build dependencies for Python 3.10.11.
 PyInstaller==6.20.0
 pyinstaller-hooks-contrib==2026.5
 PySide6==6.3.0
@@ -7,3 +7,4 @@ requests==2.34.2
 cryptography==49.0.0
 cffi==2.0.0
 pycparser==3.0
+psutil==7.2.2

@@ -83,10 +83,10 @@ if not "%userpassword1%"=="%userpassword2%" (echo 两次输入的密码不一致，请重新输
 echo.
 echo 你输入的新密码是：%userpassword1%（屏幕上会明文显示，请注意周围无人）
 echo.
-set "confirminput=Y"
-set /p confirminput=确认修改请输入 Y 或按回车键，想撤回重新输入请按 N：
+set "confirminput="
+set /p confirminput=确认修改请输入 Y，想撤回重新输入请输入 N：
 call :checkconfirm confirminput
-if errorlevel 1 (echo 只能输入 Y 或 N（或直接回车确认）。 & goto std_confirm)
+if errorlevel 1 (echo 只能输入单个 Y 或 N，不能留空。 & goto std_confirm)
 if /i "%confirminput%"=="N" (echo 已撤回，请重新输入密码。 & set userpassword1= & set userpassword2= & goto mima)
 echo %userpassword1% >C:\user.txt
 
@@ -116,10 +116,10 @@ if not "%adminpassword1%"=="%adminpassword2%" (echo 两次输入的密码不一致，请重新
 echo.
 echo 你输入的新密码是：%adminpassword1%（屏幕上会明文显示，请注意周围无人）
 echo.
-set "confirminput=Y"
-set /p confirminput=确认修改请输入 Y 或按回车键，想撤回重新输入请按 N：
+set "confirminput="
+set /p confirminput=确认修改请输入 Y，想撤回重新输入请输入 N：
 call :checkconfirm confirminput
-if errorlevel 1 (echo 只能输入 Y 或 N（或直接回车确认）。 & goto admin_confirm)
+if errorlevel 1 (echo 只能输入单个 Y 或 N，不能留空。 & goto admin_confirm)
 if /i "%confirminput%"=="N" (echo 已撤回，请重新输入密码。 & set adminpassword1= & set adminpassword2= & goto glymima)
 echo %adminpassword1% >C:\admin.txt
 
@@ -555,10 +555,10 @@ del /f /q "%temp%\winbox_pwd_check.txt" >nul 2>&1
 exit /b 0
 
 :checkconfirm
-rem 校验确认输入（参数为变量名）：只允许空、Y、y、N、n。
+rem 校验确认输入（参数为变量名）：只允许单个 Y、y、N、n，不能留空。
 rem 返回 errorlevel 0 表示可用，1 表示含其他字符。
 set %~1 > "%temp%\winbox_confirm_check.txt"
-findstr /r /c:"^%~1=[YyNn]*$" "%temp%\winbox_confirm_check.txt" >nul
+findstr /r /c:"^%~1=[YyNn]$" "%temp%\winbox_confirm_check.txt" >nul
 if errorlevel 1 (
     del /f /q "%temp%\winbox_confirm_check.txt" >nul 2>&1
     exit /b 1

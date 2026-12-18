@@ -56,10 +56,10 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(job["publicKey"], self.public)
         self.assertNotIn("PRIVATE", json.dumps(job))
 
-    def test_alpha_notes_removed_and_release_notes_require_user_text(self):
+    def test_alpha_notes_are_optional_and_release_notes_require_user_text(self):
         from scripts.app_update_notes import release_notes, clean_history
         self.assertEqual(release_notes("2.0.12_alpha"), "")
-        self.assertEqual(release_notes("2.0.12_alpha", self.notes), "")
+        self.assertEqual(release_notes("2.0.12_alpha", self.notes), self.notes.read_text(encoding="utf-8").strip())
         with self.assertRaises(ValueError):release_notes("2.0.12")
         self.assertEqual(release_notes("2.0.12", self.notes), self.notes.read_text(encoding="utf-8").strip())
         old=[{"version":"2.0.7_alpha","notes":"old prose","published_at":"2026-10-19T12:00:00+08:00"},

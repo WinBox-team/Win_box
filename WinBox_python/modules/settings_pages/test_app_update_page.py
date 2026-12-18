@@ -149,7 +149,7 @@ class UpdatePageTests(unittest.TestCase):
         # 顶部改为左右两张卡片：内测码在右侧卡片，不再排在更新说明下方。
         self.assertIs(self.page.test_card,self.page.test_code_input.parentWidget())
         card_top=self.page.test_card.mapTo(self.page,self.page.test_card.rect().topLeft()).y()
-        notes_top=self.page.notes.mapTo(self.page,self.page.notes.rect().topLeft()).y()
+        notes_top=self.page.notes_host.mapTo(self.page,self.page.notes_host.rect().topLeft()).y()
         self.assertLess(card_top,notes_top)
         self.assertFalse(hasattr(self.page,"hint"))
 

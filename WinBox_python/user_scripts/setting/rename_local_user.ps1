@@ -83,7 +83,7 @@ function Read-NewAccountName {
 }
 
 function Invoke-OneRename {
-    # 重命名一个本地账户并返回可回滚状态；失败时先自行回滚本次修改，再抛出原因。
+    # 重命名一个本地账户并返回可回滚状态；恢复不完整时标记异常，供外层统一提示。
     param([string]$Sid, [string]$NewName)
     $sidObject = New-Object Security.Principal.SecurityIdentifier($Sid)
     $user = Get-LocalUser -SID $sidObject -ErrorAction Stop
@@ -99,10 +99,9 @@ function Invoke-OneRename {
     $autoEnabled = [Microsoft.Win32.Registry]::GetValue($winlogonKey, 'AutoAdminLogon', '')
     $autoName = [Microsoft.Win32.Registry]::GetValue($winlogonKey, 'DefaultUserName', '')
     $syncAutoLogon = ($autoEnabled -eq '1' -and $autoName -eq $oldName)
-    $renamed = $false
+    $state = @{ Sid = $Sid; OldName = $oldName; SyncAutoLogon = $syncAutoLogon; AutoName = $autoName }
     try {
         Rename-LocalUser -SID $sidObject -NewName $NewName
-        $renamed = $true
         if ((Get-LocalUser -SID $sidObject).Name -cne $NewName) { throw '重命名后的名称核实失败。' }
         if ($syncAutoLogon) {
             # 只同步已有自动登录的用户名，不读取或更改密码、自动登录开关。
@@ -110,66 +109,96 @@ function Invoke-OneRename {
         }
     } catch {
         $reason = $_.Exception.Message
-        if ($renamed) {
-            try {
-                Rename-LocalUser -SID $sidObject -NewName $oldName
-                if ($syncAutoLogon) { [Microsoft.Win32.Registry]::SetValue($winlogonKey, 'DefaultUserName', $autoName) }
-            } catch {
-                throw ('修改失败且未能完整恢复，请检查本地账户名称和自动登录设置。原因：' + $reason)
-            }
-            throw ('修改未完成，已恢复原用户名。原因：' + $reason)
+        try {
+            Undo-OneRename $state
+        } catch {
+            $failure = New-Object System.InvalidOperationException(
+                '修改失败且未能完整恢复，请手动检查本地账户名称和自动登录设置。原因：' + $reason + '；恢复原因：' + $_.Exception.Message)
+            $failure.Data['RestoreFailed'] = $true
+            throw $failure
         }
-        throw ('Windows 拒绝修改用户名。原因：' + $reason)
+        throw ('修改未完成，已核实原用户名和相关自动登录用户名已恢复。原因：' + $reason)
     }
     Write-Host ('用户名已从 ' + $oldName + ' 改为 ' + $NewName + '。') -ForegroundColor Green
-    return @{ Sid = $Sid; OldName = $oldName; SyncAutoLogon = $syncAutoLogon; AutoName = $autoName }
+    return $state
 }
 
 function Undo-OneRename {
-    # 按 Invoke-OneRename 返回的状态恢复旧名称和自动登录用户名。
+    # 分别恢复并读回核实名称与自动登录用户名；一项失败不阻止另一项恢复。
     param($State)
     $sidObject = New-Object Security.Principal.SecurityIdentifier($State.Sid)
-    Rename-LocalUser -SID $sidObject -NewName $State.OldName
+    $restoreErrors = @()
+    try {
+        if ((Get-LocalUser -SID $sidObject -ErrorAction Stop).Name -cne $State.OldName) {
+            Rename-LocalUser -SID $sidObject -NewName $State.OldName -ErrorAction Stop
+        }
+        if ((Get-LocalUser -SID $sidObject -ErrorAction Stop).Name -cne $State.OldName) {
+            throw '恢复后的本地账户名称核实失败。'
+        }
+    } catch { $restoreErrors += $_.Exception.Message }
     if ($State.SyncAutoLogon) {
         $winlogonKey = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-        [Microsoft.Win32.Registry]::SetValue($winlogonKey, 'DefaultUserName', $State.AutoName)
+        try {
+            [Microsoft.Win32.Registry]::SetValue($winlogonKey, 'DefaultUserName', $State.AutoName)
+            if ([Microsoft.Win32.Registry]::GetValue($winlogonKey, 'DefaultUserName', '') -cne $State.AutoName) {
+                throw '恢复后的自动登录用户名核实失败。'
+            }
+        } catch { $restoreErrors += $_.Exception.Message }
     }
+    if ($restoreErrors.Count -gt 0) { throw ($restoreErrors -join '；') }
 }
 
 function Invoke-RenamePair {
-    # 依次修改管理员和标准账户；第二个失败时回滚第一个，避免只改一半。
+    # 只执行已选择的账户；后续账户失败时回滚已完成项，汇总真实恢复结果。
     param([string]$AdminSid, [string]$AdminNew, [string]$StandardSid, [string]$StandardNew)
     $done = @()
+    if (-not ($AdminSid -or $StandardSid)) { throw '没有选择要修改的账户。' }
+    if (($AdminSid -and -not $AdminNew) -or ($StandardSid -and -not $StandardNew)) {
+        throw '传入的新用户名无效，请重新打开。'
+    }
+    if ($AdminSid -and $StandardSid -and $AdminSid -eq $StandardSid) {
+        throw '管理员账户和标准账户不能是同一个，请重新打开。'
+    }
     try {
-        $done += (Invoke-OneRename $AdminSid $AdminNew)
-        $done += (Invoke-OneRename $StandardSid $StandardNew)
+        if ($AdminSid) { $done += (Invoke-OneRename $AdminSid $AdminNew) }
+        if ($StandardSid) { $done += (Invoke-OneRename $StandardSid $StandardNew) }
     } catch {
         $reason = $_.Exception.Message
-        $restoreFailed = $false
+        $restoreFailed = [bool]$_.Exception.Data['RestoreFailed']
+        $restoreErrors = @()
         for ($index = $done.Count - 1; $index -ge 0; $index--) {
-            try { Undo-OneRename $done[$index] } catch { $restoreFailed = $true }
+            try { Undo-OneRename $done[$index] } catch {
+                $restoreFailed = $true
+                $restoreErrors += $_.Exception.Message
+            }
         }
         if ($restoreFailed) {
-            throw ('修改失败且未能完整恢复，请检查本地账户名称和自动登录设置。原因：' + $reason)
+            throw ('修改失败且未能完整恢复，请手动检查本地账户名称和自动登录设置。原因：' + $reason + '；恢复详情：' + ($restoreErrors -join '；'))
         }
-        throw ('修改未完成，已恢复原用户名。原因：' + $reason)
+        if ($done.Count -eq 0) { throw $reason }
+        throw ('修改未完成，已核实先前修改的账户名和相关自动登录用户名已恢复。原因：' + $reason)
     }
     Write-Host ''
-    Write-Host '两个账户的用户名都已修改完成。' -ForegroundColor Green
+    Write-Host ('已完成 ' + $done.Count + ' 个账户的用户名修改。') -ForegroundColor Green
     Write-Host '账户身份和用户文件夹路径未变。请保存工作后注销并重新登录。'
 }
 
 function Invoke-UserRename {
-    # 提权后的子进程带齐两个账户的 SID 和新名称，只执行修改，不再重复询问。
-    if ($AdminSid -and $StandardSid -and $AdminNewName -and $StandardNewName) {
-        if ($AdminSid -notmatch '^S-1-5-21-(\d+-){3}\d+$' -or $StandardSid -notmatch '^S-1-5-21-(\d+-){3}\d+$') {
-            throw '传入的账户身份无效，请重新打开。'
-        }
-        try {
-            $adminNew = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($AdminNewName))
-            $standardNew = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($StandardNewName))
-        } catch {
-            throw '传入的新用户名无效，请重新打开。'
+    # 提权子进程按实际选择接收一组或两组账户参数，不再重复询问。
+    if ($AdminSid -or $StandardSid -or $AdminNewName -or $StandardNewName) {
+        $adminNew = ''
+        $standardNew = ''
+        foreach ($item in @(@{ Sid = $AdminSid; Name = $AdminNewName }, @{ Sid = $StandardSid; Name = $StandardNewName })) {
+            if (-not ($item.Sid -or $item.Name)) { continue }
+            if ($item.Sid -notmatch '^S-1-5-21-(\d+-){3}\d+$' -or -not $item.Name) {
+                throw '传入的账户身份或新用户名无效，请重新打开。'
+            }
+            try {
+                $decoded = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($item.Name))
+            } catch {
+                throw '传入的新用户名无效，请重新打开。'
+            }
+            if ($item.Sid -eq $AdminSid) { $adminNew = $decoded } else { $standardNew = $decoded }
         }
         Invoke-RenamePair $AdminSid $adminNew $StandardSid $standardNew
         return
@@ -179,27 +208,54 @@ function Invoke-UserRename {
         throw '当前系统缺少本地账户管理组件，需要 Windows 10/11 的 64 位 Windows PowerShell。'
     }
     $accounts = Get-RenamableAccounts
-    if ($accounts.Admin.Count -eq 0) { throw '这台电脑上没有启用中的本地管理员账户，无法修改。' }
-    if ($accounts.Standard.Count -eq 0) { throw '这台电脑上没有启用中的本地标准账户，无法修改。' }
+    if ($accounts.Admin.Count -eq 0 -and $accounts.Standard.Count -eq 0) {
+        throw '这台电脑上没有启用中的本地账户，无法修改。'
+    }
     Write-Host ''
     Write-Host ('当前管理员帐户是：' + (($accounts.Admin | ForEach-Object { $_.Name }) -join '、'))
     Write-Host ('标准帐户是：' + (($accounts.Standard | ForEach-Object { $_.Name }) -join '、'))
-    $adminAccount = Select-OneAccount $accounts.Admin '管理员'
-    if (-not $adminAccount) { return }
-    $standardAccount = Select-OneAccount $accounts.Standard '标准'
-    if (-not $standardAccount) { return }
-    if ($adminAccount.SID.Value -eq $standardAccount.SID.Value) {
-        throw '管理员账户和标准账户不能是同一个，请重新打开。'
+    $renameAdmin = $accounts.Admin.Count -gt 0
+    $renameStandard = $accounts.Standard.Count -gt 0
+    if ($renameAdmin -and $renameStandard) {
+        while ($true) {
+            $scope = Read-Host '选择修改范围：[1] 仅管理员 [2] 仅标准账户 [3] 两类都改（回车默认 3，Q 退出）'
+            if ($scope -eq 'Q') { return }
+            if ($scope -in @('', '1', '2', '3')) { break }
+            Write-Host '选项无效，请重新输入。' -ForegroundColor Yellow
+        }
+        $renameAdmin = $scope -ne '2'
+        $renameStandard = $scope -ne '1'
     }
     $allNames = @(Get-LocalUser | Select-Object -ExpandProperty Name)
-    $adminNew = Read-NewAccountName '管理员' $allNames
-    if (-not $adminNew) { return }
-    $standardNew = Read-NewAccountName '标准' ($allNames + $adminNew)
-    if (-not $standardNew) { return }
-    $answer = Read-Host ('确认把管理员 [' + $adminAccount.Name + '] 改为 [' + $adminNew + ']，标准帐户 [' + $standardAccount.Name + '] 改为 [' + $standardNew + ']？输入 Y 或 y 确认')
-    if ($answer -notin @('Y', 'y')) {
-        Write-Host '已取消，用户名没有修改。'
-        return
+    $adminId = ''
+    $standardId = ''
+    $adminNew = ''
+    $standardNew = ''
+    $changes = @()
+    if ($renameAdmin) {
+        $account = Select-OneAccount $accounts.Admin '管理员'
+        if (-not $account) { return }
+        $adminId = $account.SID.Value
+        $adminNew = Read-NewAccountName '管理员' $allNames
+        if (-not $adminNew) { return }
+        $changes += ('管理员 [' + $account.Name + '] 改为 [' + $adminNew + ']')
+    }
+    if ($renameStandard) {
+        $account = Select-OneAccount $accounts.Standard '标准'
+        if (-not $account) { return }
+        $standardId = $account.SID.Value
+        $standardNew = Read-NewAccountName '标准' ($allNames + $adminNew)
+        if (-not $standardNew) { return }
+        $changes += ('标准账户 [' + $account.Name + '] 改为 [' + $standardNew + ']')
+    }
+    while ($true) {
+        $answer = Read-Host ('确认把' + ($changes -join '，') + '？输入 Y 或 y 确认，输入 N 或 n 撤回')
+        if ($answer -in @('Y', 'y')) { break }
+        if ($answer -in @('N', 'n')) {
+            Write-Host '已撤回，用户名没有修改。'
+            return
+        }
+        Write-Host '输入无效，请输入 Y/y 确认或 N/n 撤回。' -ForegroundColor Yellow
     }
 
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -207,19 +263,20 @@ function Invoke-UserRename {
     $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $needsNative = [Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess
     if ($isAdmin -and -not $needsNative) {
-        Invoke-RenamePair $adminAccount.SID.Value $adminNew $standardAccount.SID.Value $standardNew
+        Invoke-RenamePair $adminId $adminNew $standardId $standardNew
         return
     }
     $nativePowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     if ($needsNative) {
         $nativePowerShell = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'
     }
-    $adminNewB64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($adminNew))
-    $standardNewB64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($standardNew))
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        ('"{0}"' -f $PSCommandPath), '-AdminSid', $adminAccount.SID.Value,
-        '-StandardSid', $standardAccount.SID.Value,
-        '-AdminNewName', $adminNewB64, '-StandardNewName', $standardNewB64)
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath))
+    if ($adminId) {
+        $arguments += @('-AdminSid', $adminId, '-AdminNewName', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($adminNew)))
+    }
+    if ($standardId) {
+        $arguments += @('-StandardSid', $standardId, '-StandardNewName', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($standardNew)))
+    }
     try {
         $launch = @{ FilePath = $nativePowerShell; ArgumentList = $arguments }
         if (-not $isAdmin) { $launch.Verb = 'RunAs' }

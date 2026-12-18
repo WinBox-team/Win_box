@@ -95,16 +95,22 @@ def validate_migrations(migrations):
             if any(not isinstance(k,str) or not isinstance(v,str) or len(k)>100 or len(v)>4096 for k,v in values.items()):
                 raise ValueError("Invalid configuration values")
 
-def history_text(catalog, current, all_versions=False, current_revision=0):
-    """只列出正式版更新记录；预发布版本不进入用户可见的更新日志。
+def history_items(catalog, current, all_versions=False, current_revision=0):
+    """将已验签清单中的正式版历史按从新到旧的顺序返回，供界面与纯文本共用。
 
-    参数：catalog 为已验签目录清单，current 为本机版本，all_versions 表示查看整个历史，
-    current_revision 为本机资源批次。返回值：可直接显示的更新日志文本。
-    副作用：无。正式版判断复用 manifest.is_stable_version，避免各显示处另写一套规则。
-    当前版本为 alpha 等预发布版时，其数字版本可能高于所有正式版；若仍按“比当前版本新”
-    过滤，默认视图会被清空，因此此时回退为列出全部正式版历史。
+    current 和 current_revision 指定本机版本及资源批次；all_versions 为真时显示全部。
+    当前为预发布版时也显示全部正式版，避免数字版本过滤清空历史。无副作用。
     """
     show_all=all_versions or not is_stable_version(current)
     rows=[item for item in catalog["history"] if is_stable_version(item["version"])
           and (show_all or (version_key(item["version"]),item.get("resource_revision",0))>(version_key(current),current_revision))]
-    return "\n\n".join(item["version"]+(" (\u8d44\u6e90\u66f4\u65b0 "+str(item["resource_revision"])+")" if item.get("resource_revision") else "")+"  "+item["published_at"][:10]+"\n"+item["notes"] for item in reversed(rows))
+    items=[]
+    for item in reversed(rows):
+        title=item["version"]+(" (资源更新 "+str(item["resource_revision"])+")" if item.get("resource_revision") else "")+"  "+str(item.get("published_at",""))[:10]
+        items.append({"title":title.strip(),"notes":str(item.get("notes",""))})
+    return items
+
+
+def history_text(catalog, current, all_versions=False, current_revision=0):
+    """复用历史条目的标题与筛选规则，返回纯文本更新说明；无副作用。"""
+    return "\n\n".join(item["title"]+"\n"+item["notes"] for item in history_items(catalog,current,all_versions,current_revision))

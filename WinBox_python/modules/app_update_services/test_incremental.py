@@ -10,7 +10,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 from dataclasses import replace
-from modules.app_update_services.catalog import parse_catalog,managed_path,history_text,BASELINE
+from modules.app_update_services.catalog import parse_catalog,managed_path,history_items,history_text,BASELINE
 from modules.app_update_services.manifest import Release,canonical
 from modules.app_update_services.planner import make_plan
 from modules.app_update_services.transfer import unpack_blob
@@ -72,6 +72,15 @@ class IncrementalTests(unittest.TestCase):
         text=history_text(catalog,"2.0.3_alpha")
         self.assertIn("Stable one",text);self.assertIn("Stable two",text)
         self.assertNotIn("Alpha noise",text)
+
+    def test_resource_revision_history_title_is_readable(self):
+        """资源批次标题应显示中文说明，不得出现问号占位符。"""
+        catalog={"history":[{"version":"2.5.1","resource_revision":2,
+                             "notes":"Resource changes","published_at":"2026-12-17"}]}
+        items=history_items(catalog,"2.5.0",all_versions=True)
+        self.assertEqual(items[0]["title"],"2.5.1 (资源更新 2)  2026-12-17")
+        self.assertIn("2.5.1 (资源更新 2)",history_text(catalog,"2.5.0",all_versions=True))
+        self.assertNotIn("????",items[0]["title"])
 
     def test_protected_paths_and_windows_aliases(self):
         for path in ("config/settings.ini","../WinBox.exe","resources/../config/x","resources/NUL.txt",

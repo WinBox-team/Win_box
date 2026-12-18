@@ -1,15 +1,57 @@
 """\u66f4\u65b0\u4e2d\u5fc3\uff1a\u8de8\u7248\u672c\u8bf4\u660e\u3001\u6587\u4ef6\u8ba1\u5212\u4e0e\u5b89\u5168\u91cd\u542f\u5165\u53e3\u3002"""
 from PySide6.QtCore import Qt,QEvent
 from PySide6.QtWidgets import QApplication,QHBoxLayout,QLabel,QLineEdit,QTextEdit,QWidget,QVBoxLayout
+from modules.common_widgets.collapsible_section import CollapsibleSection
 from modules.common_widgets.combo_box import CommonComboBox
 from modules.common_widgets.rounded_progress_bar import RoundedProgressBar
 from .settings_widgets import create_hint_label,create_settings_button,create_settings_content_panel,create_settings_scroll_page,create_settings_section_title
+
+
+import re
 
 
 def download_size(value):
     if value<1024:return f"{value} B"
     if value<1024*1024:return f"{value/1024:.1f} KB"
     return f"{value/1024/1024:.2f} MB"
+
+
+def _split_note_sections(version, notes):
+    """把一大段更新说明按版本标题拆成多条；识别不稳时保持原样。"""
+    text = (notes or "").replace("\r\n", "\n").strip()
+    if not text:
+        return []
+    heading = re.compile(r"^(?:#{1,6}\s*)?(v?\d+\.\d+(?:\.\d+)?(?:[._-][0-9A-Za-z]+)*)(?:\s+[?(]?\d{4}-\d{2}-\d{2}[)?]?|\s*$)")
+    lines = text.split("\n")
+    matches = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = heading.match(stripped)
+        if not match:
+            continue
+        # Require a version-like title line; avoid splitting ordinary bullet text.
+        title = stripped.lstrip("#").strip()
+        if len(title) > 80:
+            continue
+        matches.append((index, title))
+    if len(matches) < 2 or matches[0][0] > 2:
+        title = (version or "更新说明").strip() or "更新说明"
+        return [{"title": title, "notes": text}]
+    items = []
+    for pos, (line_index, title) in enumerate(matches):
+        end = matches[pos + 1][0] if pos + 1 < len(matches) else len(lines)
+        body_lines = lines[line_index + 1:end]
+        while body_lines and not body_lines[0].strip():
+            body_lines.pop(0)
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+        body = "\n".join(body_lines).strip()
+        if not body:
+            body = "(该版本没有单独说明)"
+        items.append({"title": title, "notes": body})
+    return items
 
 
 class AppUpdatePage(QWidget):
@@ -91,12 +133,14 @@ class AppUpdatePage(QWidget):
         cards.addWidget(self.test_card,2)
         layout.addLayout(cards)
         self.view_mode=CommonComboBox(container)
-        self.view_mode.addItems(["\u672c\u6b21\u5168\u90e8\u66f4\u65b0\u8bf4\u660e","\u6240\u6709\u6b63\u5f0f\u7248\u672c"])
+        self.view_mode.addItems(["本次全部更新说明","所有正式版本"])
         self.view_mode.currentIndexChanged.connect(self.refresh);layout.addWidget(self.view_mode)
-        self.notes=QTextEdit(container);self.notes.setObjectName("settingsMessageText");self.notes.setReadOnly(True)
-        from modules.ui_scale_manager import UiScaleManager
-        UiScaleManager.for_widget(parent).bind_metrics(self.notes,min_height=150)
-        layout.addWidget(self.notes,1)
+        self.notes_host=QWidget(container)
+        self.notes_host.setObjectName("settingsCardBody")
+        self.notes_layout=QVBoxLayout(self.notes_host);self.notes_layout.setContentsMargins(0,0,0,0);self.notes_layout.setSpacing(8)
+        layout.addWidget(self.notes_host,1)
+        self.notes=QTextEdit(container);self.notes.setObjectName("settingsMessageText");self.notes.setReadOnly(True);self.notes.hide()
+        self._note_sections=[]
         if presenter is not None:presenter.stateChanged.connect(self.refresh)
         self.refresh()
 
@@ -152,6 +196,45 @@ class AppUpdatePage(QWidget):
         if release is not None:
             QApplication.clipboard().setText(release.url)
             self.copy_package_link_button.setText("\u5df2\u590d\u5236")
+
+    def _clear_note_sections(self):
+        """清理旧的折叠日志条目，避免页面重建时残留。"""
+        while self.notes_layout.count():
+            item=self.notes_layout.takeAt(0)
+            widget=item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._note_sections=[]
+
+    def _render_notes(self, items, fallback_text):
+        """按版本渲染可折叠日志条目；没有结构化条目时显示单条说明。"""
+        self._clear_note_sections()
+        normalized = []
+        for item in (items or []):
+            title = str(item.get("title", "")).strip() or "更新说明"
+            notes = str(item.get("notes", "")).strip()
+            if title or notes:
+                normalized.append({"title": title, "notes": notes})
+        if not normalized:
+            label=QLabel((fallback_text or "").strip() or "暂无更新说明。", self.notes_host)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            label.setObjectName("settingsHintLabel")
+            self.notes_layout.addWidget(label)
+            self._note_sections=[label]
+            self.notes_layout.addStretch(1)
+            return
+        for index,item in enumerate(normalized):
+            section=CollapsibleSection(item["title"], expanded=index==0, parent=self.notes_host, animate_initial=False)
+            body=QLabel(item.get("notes",""), section)
+            body.setWordWrap(True)
+            body.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            body.setObjectName("settingsHintLabel")
+            body.setContentsMargins(0,0,0,0)
+            section.addWidget(body)
+            self.notes_layout.addWidget(section)
+            self._note_sections.append(section)
+        self.notes_layout.addStretch(1)
 
     def refresh(self):
         """\u9875\u9762\u91cd\u5f00\u6216\u5207\u6362\u5386\u53f2\u89c6\u56fe\u53ea\u8bfb\u5185\u5b58\uff0c\u4e0d\u91cd\u590d\u8054\u7f51\u3002"""
@@ -213,11 +296,20 @@ class AppUpdatePage(QWidget):
         key=(id(latest),self.view_mode.currentIndex())
         if key==self._notes_key:return
         self._notes_key=key
+        notes_items=[]
         if latest and latest.catalog:
-            from modules.app_update_services.catalog import history_text
+            from modules.app_update_services.catalog import history_items, history_text
+            notes_items=history_items(latest.catalog,p.checker.current_version,self.view_mode.currentIndex()==1,p.checker.resource_revision)
             notes=history_text(latest.catalog,p.checker.current_version,self.view_mode.currentIndex()==1,p.checker.resource_revision) or "\u6ca1\u6709\u5f85\u66f4\u65b0\u7684\u6b63\u5f0f\u7248\u672c\uff0c\u53ef\u5207\u6362\u67e5\u770b\u6240\u6709\u6b63\u5f0f\u7248\u672c\u3002"
-        else:notes=release.notes if release else "\u68c0\u67e5\u66f4\u65b0\u540e\uff0c\u8fd9\u91cc\u4f1a\u663e\u793a\u76f8\u5e94\u7684\u66f4\u65b0\u8bf4\u660e\u3002"
+        elif release and release.notes:
+            notes_items=_split_note_sections(release.version, release.notes)
+            # 保留原始说明文本，兼容现有读取 notes 的测试和导出行为。
+            notes=release.notes
+        else:
+            notes="\u68c0\u67e5\u66f4\u65b0\u540e\uff0c\u8fd9\u91cc\u4f1a\u663e\u793a\u76f8\u5e94\u7684\u66f4\u65b0\u8bf4\u660e\u3002"
+            notes_items=[]
         if notes!=self.notes.toPlainText():self.notes.setPlainText(notes)
+        self._render_notes(notes_items, notes)
 
 
 def build_app_update_page(window):

@@ -8,7 +8,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QFormLayout
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QFormLayout, QDialog
 from modules.common_widgets.frameless_dialog import FramelessDialog
 from modules.common_widgets.common_dialogs import apply_common_dialog_theme
 from modules.settings_pages.settings_widgets import create_settings_button
@@ -25,8 +25,9 @@ class PublisherSetupDialog(FramelessDialog):
         apply_common_dialog_theme(self, None)
         self.set_scaled_size((650, 440), (760, 520))
         hint = QLabel(
-            "请在此电脑本地填写五项发布凭据。保存后，WinBox 发布程序会从当前 Windows 用户的凭据管理器读取。\n"
-            "内容不会写入项目文件或日志，也不需要提供给 AI。签名私钥必须是当前客户端信任的原密钥。",
+            "请在此电脑本地填写发布凭据。保存后，WinBox 发布程序会从当前 Windows 用户的凭据管理器读取。\n"
+            "内容不会写入项目文件或日志，也不需要提供给 AI。签名私钥必须是当前客户端信任的原密钥。\n"
+            "Cloudflare API 令牌如果没有，可以留空不填。",
             self,
         )
         hint.setWordWrap(True)
@@ -72,10 +73,12 @@ class PublisherSetupDialog(FramelessDialog):
 
     def _save(self):
         values = {name: field.text().strip() for name, (_, field) in self.fields.items()}
-        if any(not value for value in values.values()):
-            self.status.setText("请填写全部五项；签名私钥必须与当前 WinBox 客户端内置公钥匹配。")
+        required = [name for name in self.fields if name != "CLOUDFLARE_API_TOKEN"]
+        missing = [self.fields[name][0] for name in required if not values[name]]
+        if missing:
+            self.status.setText("还需要填写：" + "、".join(missing) + "。Cloudflare API 令牌可以留空。")
             return
-        if any(any(char.isspace() for char in value) for value in values.values()):
+        if any(any(char.isspace() for char in value) for value in values.values() if value):
             self.status.setText("凭据中检测到空格或换行；请复制每项完整值，不要包含首尾空白。")
             return
 
@@ -97,14 +100,16 @@ class PublisherSetupDialog(FramelessDialog):
 
         try:
             for name, value in values.items():
-                save_credential(name, value)
+                if value:
+                    save_credential(name, value)
         except (OSError, ValueError):
             self.status.setText("保存到 Windows 凭据管理器失败；请检查账户权限后重试。")
             return
 
         for _, field in self.fields.values():
             field.clear()
-        self.status.setText("五项凭据已保存。WinBox 发布程序现在可以从本机凭据管理器读取。")
+        saved_count = sum(1 for value in values.values() if value)
+        self.status.setText(f"已保存 {saved_count} 项凭据。WinBox 发布程序现在可以从本机凭据管理器读取。")
         self.accept()
 
 
@@ -113,7 +118,7 @@ def main():
     RESULT.write_text('{"status":"awaiting_input"}\n', encoding="utf-8")
     app = QApplication(sys.argv)
     dialog = PublisherSetupDialog()
-    saved = dialog.exec() == dialog.Accepted
+    saved = dialog.exec() == QDialog.Accepted
     RESULT.write_text(json.dumps({"status": "saved" if saved else "cancelled"}) + "\n", encoding="utf-8")
     return 0 if saved else 1
 

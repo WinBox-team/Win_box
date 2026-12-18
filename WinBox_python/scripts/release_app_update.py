@@ -37,7 +37,9 @@ def allocate_version(resume=False, requested_version=None):
     preassigned = (requested_version == current and previous is not None
                    and previous.get('status') == 'published'
                    and version_key(previous['version']) < version_key(current))
-    if version_key(version)<version_key(current) or (version_key(version)==version_key(current) and not preassigned):
+    same_base_alpha = requested_version == match[1] + match[2] + "_alpha"
+    if ((version_key(version)<version_key(current) and not same_base_alpha)
+            or (version_key(version)==version_key(current) and not preassigned)):
         raise ValueError("Release version must be newer than the last published version")
     pattern=rb'(APP_VERSION\s*=\s*[\x22\x27])'+re.escape(current.encode("ascii"))+rb'([\x22\x27])'
     updated,count=re.subn(pattern,lambda m:m[1]+version.encode("ascii")+m[2],raw,count=1)

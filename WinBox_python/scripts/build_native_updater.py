@@ -27,7 +27,8 @@ def ensure_native_updater():
     resource='#include <windows.h>\n1 VERSIONINFO\nFILEVERSION '+numeric+'\nPRODUCTVERSION '+numeric+'\nFILEOS VOS_NT_WINDOWS32\nFILETYPE VFT_APP\nBEGIN\n BLOCK "StringFileInfo" BEGIN BLOCK "040904b0" BEGIN\n VALUE "FileVersion", "'+expected['version']+'\\0"\n VALUE "ProductVersion", "'+expected['version']+'\\0"\n VALUE "ProductName", "WinBox\\0"\n END END\n BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END\nEND\n'
     (stage/'version.rc').write_text(resource,encoding='ascii')
     command='@echo off\r\ncall "'+str(vcvars)+'" > env.log 2>&1\r\nif errorlevel 1 exit /b %errorlevel%\r\nrc /nologo /fo version.res version.rc\r\nif errorlevel 1 exit /b %errorlevel%\r\ncl /nologo /std:c++17 /O2 /MT /EHsc /W4 /utf-8 "'+str(ROOT/'native/update_launcher/main.cpp')+'" version.res /Fe:WinBoxUpdater.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib uxtheme.lib dwmapi.lib shell32.lib\r\nexit /b %errorlevel%\r\n'
-    (stage/'build.cmd').write_bytes(command.encode('ascii'))
+    # cmd.exe 按系统 OEM 代码页解析 BAT；项目路径可能含中文，不能强制 ASCII。
+    (stage/'build.cmd').write_bytes(command.encode('oem'))
     with (stage/'build.log').open('wb') as log:
         done=subprocess.run(['cmd.exe','/d','/c',str(stage/'build.cmd')],cwd=stage,stdout=log,stderr=subprocess.STDOUT,timeout=120,creationflags=subprocess.CREATE_NO_WINDOW)
     if done.returncode:raise RuntimeError('Native updater compilation failed: '+str(stage/'build.log'))

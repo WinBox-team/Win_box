@@ -4,16 +4,16 @@ from modules.app_update_services.manifest import version_key
 
 
 def release_notes(version, notes_file=None):
-    """Alpha tests have no notes; other releases require user-supplied text."""
-    if version_key(version)[1] == 1:
-        return ""
+    """读取用户提供的更新说明；缺少说明时只允许 alpha 版本留空。"""
     if notes_file is None:
+        if version_key(version)[1] == 1:
+            return ""
         raise ValueError("Provide user-authored UTF-8 release notes for non-alpha releases")
     path = Path(notes_file)
     if path.stat().st_size > 64000:
         raise ValueError("Release notes file is too large")
     notes = path.read_text(encoding="utf-8").strip()
-    if not notes:
+    if not notes and version_key(version)[1] != 1:
         raise ValueError("Provide user-authored UTF-8 release notes for non-alpha releases")
     return notes
 
