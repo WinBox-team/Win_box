@@ -7,7 +7,7 @@ if __name__ == "__main__":
     freeze_support()
 
 # 应用版本号（唯一真相源）：改这里一处，界面底部标签和打包后 exe 文件属性版本一起变。
-APP_VERSION = "2.5.2"
+APP_VERSION = "2.5.3"
 from pathlib import Path
 if (__name__ == "__main__" and getattr(sys, "frozen", False)
         and not any(arg in sys.argv for arg in ("--smoke-test", "--winbox-run-python-script"))
