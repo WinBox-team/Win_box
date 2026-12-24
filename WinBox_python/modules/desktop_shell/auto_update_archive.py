@@ -25,7 +25,7 @@ class AutoUpdateArchive(QObject):
     def start(self):
         """无额外确认开始已验签更新，进度窗口可取消。"""
         p = self.presenter
-        if self.active or p.runtime._exiting or p.release is None or p.release.catalog is None:
+        if self.active or p.runtime._exiting or p.offline_packages.active or p.release is None or p.release.catalog is None:
             return
         if p._cancelled and p.active: return
         p._cancelled = False

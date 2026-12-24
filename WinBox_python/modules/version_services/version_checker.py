@@ -54,6 +54,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QTimer
 
 from modules.config_manager import ConfigManager
+from modules.error_logs import record_message
 from modules.platform_services.system_architecture import preferred_download_architecture
 from .exe_arch import detect_exe_architecture
 from .local_exe import (
@@ -97,6 +98,13 @@ class VersionChecker(QObject):
     # 版本脚本通常都要联网。限制批量检测并发，避免同时启动大量脚本挤满代理连接。
     _MAX_CONCURRENT_CHECKS = 3
 
+    # 这些字段是下载链接脚本对“部分成功”结果的诊断信息。不能只传 downloads，
+    # 否则界面仍能下载成功项，却无法告诉用户其余项目为什么被跳过。
+    _SCRIPT_RESULT_METADATA = (
+        "kb", "catalog_title", "target", "source", "file_size", "size_bytes", "size",
+        "notes", "search_failures",
+    )
+
     def _get_cached_result(self, software_id):
         """如果缓存有效则返回结果，否则返回 None。"""
         cached = self._check_cache.get(software_id)
@@ -106,6 +114,30 @@ class VersionChecker(QObject):
                 return result
             self._check_cache.pop(software_id, None)
         return None
+
+    @staticmethod
+    def _record_partial_result(name, result):
+        """记录脚本部分成功的详情，同时不影响成功下载项继续使用。
+
+        参数：name 是软件下载项名称；result 是脚本返回的成功结果。
+        返回值：无。副作用：将失败扩展名称和原因写入 WinBox 错误日志；不记录下载地址。
+        """
+
+        failures = result.get("search_failures") if isinstance(result, dict) else None
+        if not isinstance(failures, list) or not failures:
+            return
+        details = []
+        for entry in failures:
+            if not isinstance(entry, dict):
+                continue
+            item_name = str(entry.get("name") or entry.get("slug") or "未命名项目").strip()
+            reason = str(entry.get("error") or "未知原因").strip()
+            details.append(f"{item_name}: {reason}")
+        if details:
+            record_message(
+                f"{name}：部分下载链接获取成功；失败 {len(details)} 项；" + "；".join(details),
+                source="version_check_partial",
+            )
 
     def _set_cached_result(self, software_id, result):
         """只缓存完整的成功结果，不把暂时缺大小固定一小时。"""
@@ -230,6 +262,8 @@ class VersionChecker(QObject):
             self.checkFailed.emit(software_id, result["error"])
             return result
 
+        self._record_partial_result(node.get("name", ""), latest_info)
+
         latest_version = str(latest_info.get("version", "") or "").strip()
         # 部分脚本输出 "url" 而非 "download_url"，两个字段都兼容。
         download_url = str(latest_info.get("download_url") or latest_info.get("url") or "").strip()
@@ -245,7 +279,7 @@ class VersionChecker(QObject):
             result["downloads"] = downloads
         # Windows 月度更新脚本返回的 Catalog 元数据要随检测结果保留，下载完成后
         # 会写到补丁包同目录，供更新扫描和安装前再次确认版本归属。
-        for key in ("kb", "catalog_title", "target", "source", "file_size", "size_bytes", "size"):
+        for key in self._SCRIPT_RESULT_METADATA:
             if key in latest_info:
                 result[key] = latest_info[key]
 
@@ -473,6 +507,7 @@ class VersionChecker(QObject):
 
             current = ctx["current_version"]
             name = ctx["name"]
+            self._record_partial_result(name, result)
             latest_version = str(result.get("version", "") or "").strip()
             download_url = str(result.get("download_url") or result.get("url") or "").strip()
             filename = str(result.get("filename", "") or "").strip()
@@ -497,7 +532,7 @@ class VersionChecker(QObject):
             if downloads is not None:
                 r["downloads"] = downloads
             # 与同步检测路径保持一致，不能在异步批量检测时丢失更新包归属元数据。
-            for key in ("kb", "catalog_title", "target", "source", "file_size", "size_bytes", "size"):
+            for key in self._SCRIPT_RESULT_METADATA:
                 if key in result:
                     r[key] = result[key]
 

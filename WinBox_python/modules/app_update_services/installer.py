@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from .catalog import parse_catalog
 from .manifest import verify_manifest
@@ -30,12 +31,20 @@ def run_install(job_path,notify=lambda *_:None):
     try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
     except OSError:
         lock.close();return {'status':'failed','error':'Another update is running','safe_to_restart':False}
-    result={};can_restart=False;parent_exited=False;job={};catalog=None
+    result={};can_restart=False;parent_exited=False;job={};catalog=None;offline=False
     try:
         job=json.loads(job_path.read_text(encoding='utf-8'))
         desktop=job.get('desktop_archive')
         if desktop is not None and (not isinstance(desktop,str) or not Path(desktop).is_absolute() or job.get('recover')):
             raise ValueError('Invalid desktop archive request')
+        offline_archive=job.get('offline_archive')
+        offline_manifest=job.get('offline_manifest')
+        offline=offline_archive is not None or offline_manifest is not None
+        if offline and (desktop is not None or job.get('recover')
+                        or not isinstance(offline_archive,str) or not Path(offline_archive).is_absolute()
+                        or (offline_manifest is not None and
+                            (not isinstance(offline_manifest,str) or not Path(offline_manifest).is_absolute()))):
+            raise ValueError('Invalid offline package request')
         report('waiting')
         wait_for_parent(int(job['parent_pid']),root/'WinBox.exe')
         parent_exited=True
@@ -43,10 +52,25 @@ def run_install(job_path,notify=lambda *_:None):
             report('rollback');rollback(root,stage,report)
         else:
             report('checking')
-            release=verify_manifest((stage/'manifest.json').read_bytes(),PUBLIC_KEY)
-            record('install_release_verified',version=release.version,revision=release.catalog_sha256)
-            if release.catalog_sha256!=stage.name:raise ValueError('Staging identity differs from signature')
-            catalog=parse_catalog((stage/'catalog.json').read_bytes(),release)
+            if offline:
+                from .offline_package import stage_offline_package
+                record('offline_import_staging_started', mode='import',
+                       archive_name=Path(offline_archive).name,
+                       archive_size=Path(offline_archive).stat().st_size)
+                catalog=stage_offline_package(root,stage,offline_archive,offline_manifest,
+                    lambda phase,done=0,total=0:report(phase,done,total))
+                from .planner import sha256_file
+                if sha256_file(offline_archive)!=stage.name:
+                    raise ValueError('Offline package staging identity mismatch')
+                record('offline_import_staging_completed', mode='import', version=catalog['version'],
+                       archive_name=Path(offline_archive).name, archive_sha256=stage.name,
+                       file_count=len(catalog['files']))
+                record('offline_package_verified',version=catalog['version'],files=len(catalog['files']))
+            else:
+                release=verify_manifest((stage/'manifest.json').read_bytes(),PUBLIC_KEY)
+                record('install_release_verified',version=release.version,revision=release.catalog_sha256)
+                if release.catalog_sha256!=stage.name:raise ValueError('Staging identity differs from signature')
+                catalog=parse_catalog((stage/'catalog.json').read_bytes(),release)
             def validate():
                 report('validating')
                 environment=os.environ.copy();environment['PYINSTALLER_RESET_ENVIRONMENT']='1'
@@ -54,11 +78,17 @@ def run_install(job_path,notify=lambda *_:None):
                     timeout=90,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                     creationflags=subprocess.CREATE_NO_WINDOW)
                 if check.returncode:raise ValueError('New application startup validation failed: '+str(check.returncode))
-            apply(root,stage,catalog,validate,stage_progress=report)
+            apply(root,stage,catalog,validate,stage_progress=report,source="offline" if offline else "online")
         result={'status':'recovered' if job.get('recover') else 'applied'}
         can_restart=True
     except Exception as exc:
         record('install_failed',error_type=type(exc).__name__,chain=exception_chain(exc))
+        if offline:
+            record('offline_import_install_failed',mode='import',
+                   archive_name=Path(job.get('offline_archive','')).name,
+                   version=catalog.get('version','') if isinstance(catalog,dict) else '',
+                   error_type=type(exc).__name__,chain=exception_chain(exc),
+                   safe_to_restart=parent_exited and not (root/'.winbox-update/active.json').exists())
         can_restart=parent_exited and not (root/'.winbox-update/active.json').exists()
         result={'status':'failed','error':str(exc)}
     finally:
@@ -73,8 +103,22 @@ def run_install(job_path,notify=lambda *_:None):
                     # The application transaction already succeeded; an export failure must not undo it.
                     result['archive_error']=str(exc)
             if result.get('status') in {'applied','recovered'}:
-                from .cache import cleanup_stage
-                try:result['cleanup_pending']=not cleanup_stage(stage)
+                if result.get('status') == 'applied' and offline and isinstance(catalog,dict):
+                    record('offline_import_applied',mode='import',version=catalog.get('version',''),
+                           archive_name=Path(job.get('offline_archive','')).name,
+                           archive_sha256=catalog.get('archive_sha256'),file_count=len(catalog.get('files',[])))
+                try:
+                    from .update_origin import is_offline_stage
+                    journal=json.loads((stage/'journal.json').read_text(encoding='utf-8'))
+                    if is_offline_stage(stage,journal):
+                        # 当前进程就是 WinBoxUpdater.exe，Windows 会锁住自身映像。
+                        # 结果文件写完后由下一次主程序启动统一回收整个成功事务。
+                        result['cleanup_pending']=True
+                        record('offline_cleanup_deferred',mode='import',source='offline',
+                               stage='cleanup',cleanup_pending=True,error='installer_process_running')
+                    else:
+                        from .cache import cleanup_stage
+                        result['cleanup_pending']=not cleanup_stage(stage)
                 except (OSError,ValueError) as exc:
                     result['cleanup_pending']=True;result['cleanup_error']=str(exc)
             result['safe_to_restart']=can_restart
@@ -86,6 +130,12 @@ def run_install(job_path,notify=lambda *_:None):
             report('restarting')
             env=os.environ.copy();env['PYINSTALLER_RESET_ENVIRONMENT']='1'
             args=[str(root/'WinBox.exe')]
+            if getattr(sys, 'frozen', False):
+                args.extend(['--winbox-update-helper-pid', str(os.getpid()),
+                             '--winbox-update-helper-path', str(Path(sys.executable).resolve())])
+                launcher_pid = os.environ.get('WINBOX_UPDATE_LAUNCHER_PID', '')
+                if launcher_pid.isdigit() and int(launcher_pid) > 0:
+                    args.extend(['--winbox-update-launcher-pid', launcher_pid])
             if job.get('desktop_archive'):args.extend(['--update-result',stage.name])
             subprocess.Popen(args,cwd=root,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError as exc:

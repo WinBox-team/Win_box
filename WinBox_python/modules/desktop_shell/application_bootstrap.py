@@ -22,6 +22,38 @@ from modules.interaction_guards import install_interaction_guards
 
 SMOKE_TEST_ARG = "--smoke-test"
 SMOKE_TEST_SETTINGS_ARG = "--smoke-test-settings"
+UPDATE_HELPER_PID_ARG = "--winbox-update-helper-pid"
+UPDATE_HELPER_PATH_ARG = "--winbox-update-helper-path"
+UPDATE_LAUNCHER_PID_ARG = "--winbox-update-launcher-pid"
+
+
+def _wait_for_update_helper(argv):
+    """安装器交接时等待旧更新器退出，避免启动清理抢先碰到被占用的 EXE。"""
+    if not getattr(sys, "frozen", False) or UPDATE_HELPER_PID_ARG not in argv:
+        return
+    try:
+        pid_index = argv.index(UPDATE_HELPER_PID_ARG) + 1
+        path_index = argv.index(UPDATE_HELPER_PATH_ARG) + 1
+        pid = int(argv[pid_index])
+        helper = __import__("pathlib").Path(argv[path_index]).resolve()
+        launcher_pid = None
+        if UPDATE_LAUNCHER_PID_ARG in argv:
+            launcher_pid = int(argv[argv.index(UPDATE_LAUNCHER_PID_ARG) + 1])
+            if launcher_pid <= 0:
+                raise ValueError
+    except (ValueError, IndexError, TypeError):
+        raise ValueError("Invalid update helper handoff")
+    expected_root = (BASE_DIR / ".winbox-update").resolve()
+    if (helper.name != "WinBoxUpdateWorker.exe" or helper.parent.parent != expected_root
+            or not helper.is_file()):
+        raise ValueError("Invalid update helper identity")
+    from modules.platform_services.app_update_install import wait_for_parent
+    wait_for_parent(pid, helper)
+    if launcher_pid is not None:
+        launcher = helper.parent / "WinBoxUpdater.exe"
+        if not launcher.is_file():
+            raise ValueError("Invalid update launcher identity")
+        wait_for_parent(launcher_pid, launcher)
 
 
 def _close_firewall_authorization():
@@ -81,6 +113,7 @@ def run_desktop_application(main_window_factory, argv=None, background=False, ap
         error_hooks.install_qt()
 
     argv = list(sys.argv if argv is None else argv)
+    _wait_for_update_helper(argv)
     if getattr(sys, "frozen", False) and SMOKE_TEST_ARG not in argv:
         from modules.platform_services.app_update_install import recover_interrupted_update
         if recover_interrupted_update(BASE_DIR):

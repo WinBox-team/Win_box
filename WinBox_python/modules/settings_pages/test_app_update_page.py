@@ -7,8 +7,8 @@ from contextlib import ExitStack
 from configparser import ConfigParser
 from pathlib import Path
 from unittest.mock import patch
-from PySide6.QtCore import QObject, QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
+from PySide6.QtCore import QObject, QCoreApplication, QEvent, QPoint
+from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QWidget, QSizePolicy
 from modules.app_update_services.manifest import Release
 from modules.desktop_shell.app_update_presenter import AppUpdatePresenter
 from modules.settings_pages.app_update_page import AppUpdatePage
@@ -136,6 +136,23 @@ class UpdatePageTests(unittest.TestCase):
         leave_top=self.page.leave_test_button.mapTo(self.page,self.page.leave_test_button.rect().topLeft()).y()
         self.assertEqual((test_top,leave_top),(check_top,check_top))
 
+    def test_offline_actions_have_separate_fixed_row_and_check_action_has_own_style(self):
+        APP.processEvents()
+        title_x=self.page.offline_title.mapTo(self.page,self.page.offline_title.rect().topLeft()).x()
+        export_x=self.page.export_offline_button.mapTo(self.page,self.page.export_offline_button.rect().topLeft()).x()
+        import_x=self.page.import_offline_button.mapTo(self.page,self.page.import_offline_button.rect().topLeft()).x()
+        check_x=self.page.check_button.mapTo(self.page,self.page.check_button.rect().topLeft()).x()
+        self.assertLess(title_x,export_x)
+        self.assertLess(export_x,import_x)
+        self.assertNotEqual(self.page.offline_card.mapTo(self.page,QPoint(0,0)).y(),
+                            self.page.check_button.mapTo(self.page,QPoint(0,0)).y())
+        self.assertGreater(self.page.check_button.property("checkUpdateAction"), False)
+        self.assertLess(check_x,export_x)
+        self.assertIsInstance(self.page.offline_card,QFrame)
+        self.assertEqual(self.page.offline_card.sizePolicy().verticalPolicy(),QSizePolicy.Fixed)
+        self.assertLessEqual(self.page.offline_card.height(),self.page.export_offline_button.height()+20)
+        self.assertLessEqual(abs(self.page.offline_title.geometry().center().y()-self.page.export_offline_button.geometry().center().y()),1)
+
     def test_thin_blue_download_progress_bar(self):
         from modules.ui_scale_manager import UiScaleManager
         from modules.dialog_theme import task_progress_stylesheet
@@ -152,6 +169,36 @@ class UpdatePageTests(unittest.TestCase):
         notes_top=self.page.notes_host.mapTo(self.page,self.page.notes_host.rect().topLeft()).y()
         self.assertLess(card_top,notes_top)
         self.assertFalse(hasattr(self.page,"hint"))
+
+    def test_offline_toolbar_stays_compact_at_narrow_width_in_both_themes(self):
+        """窄窗口和大缩放下工具栏仍按内容取高，明暗主题均绘制公共卡片底色。"""
+        from modules.ui_scale_manager import UiScaleManager
+        from PySide6.QtWidgets import QLabel
+        root=Path(__file__).resolve().parents[2]
+        for theme,color in (("light", "#eceff6"),("dark", "#15181c")):
+            stylesheet=(root/"themes/settings_partials"/f"settings_{theme}.qss").read_text(encoding="utf-8")
+            for scale in (100,150,175):
+                manager=UiScaleManager(scale)
+                self.page.setStyleSheet(manager.scale_stylesheet(stylesheet))
+                manager.apply_bound_metrics(self.page)
+                for width in (600,1000):
+                    with self.subTest(theme=theme,scale=scale,width=width):
+                        self.page.resize(width,600)
+                        APP.processEvents()
+                        card=self.page.offline_card
+                        title=self.page.offline_title
+                        section_title=self.page.update_card.findChild(QLabel,"settingsSectionTitle")
+                        self.assertAlmostEqual(title.font().pointSizeF(),10*scale/100,places=1)
+                        self.assertAlmostEqual(section_title.font().pointSizeF(),11*scale/100,places=1)
+                        self.assertEqual(title.font().weight(),section_title.font().weight())
+                        self.assertEqual(title.palette().color(title.foregroundRole()),section_title.palette().color(section_title.foregroundRole()))
+                        margins=card.layout().contentsMargins()
+                        button=self.page.import_offline_button
+                        self.assertLessEqual(card.height(),button.height()+margins.top()+margins.bottom()+2*card.frameWidth())
+                        self.assertLess(self.page.offline_title.geometry().right(),self.page.export_offline_button.x())
+                        self.assertLess(button.geometry().right(),card.width())
+                        image=card.grab().toImage()
+                        self.assertEqual(image.pixelColor(image.width()//2,image.height()//2).name(),color)
 
     def test_error_host_mode_and_browser_failure(self):
         self.runtime.config.read_dict({"ui":{"host_mode":"true"}})

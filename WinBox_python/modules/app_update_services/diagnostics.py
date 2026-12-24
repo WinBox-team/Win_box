@@ -21,7 +21,9 @@ _FIELDS = {'stage', 'route', 'host', 'status', 'error', 'error_type', 'chain',
            'elapsed_ms', 'received', 'expected', 'blob', 'version', 'network_mode',
            'routes', 'result', 'manual', 'testing', 'qt_error', 'ssl_errors',
            'revision', 'free_bytes', 'required_bytes', 'connect_timeout_s', 'read_timeout_s',
-           'deadline_s', 'cf_ray', 'returncode', 'safe_to_restart', 'cleanup_pending', 'route_id', 'module', 'conflicts', 'removed_count', 'conflict_count'}
+           'deadline_s', 'cf_ray', 'returncode', 'safe_to_restart', 'cleanup_pending', 'route_id', 'module', 'conflicts', 'removed_count', 'conflict_count',
+           'mode', 'source', 'archive_name', 'archive_size', 'archive_sha256', 'file_count',
+            'manifest_source', 'cleanup_removed_count', 'cleanup_failed_count', 'cleanup_bytes', 'cancelled'}
 
 
 def exception_chain(exc):

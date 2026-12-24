@@ -176,5 +176,30 @@ class OfficialConfigTests(unittest.TestCase):
         self.assertEqual([item['id'] for item in items],['browser','new','user'])
         self.assertEqual(json.loads((self.stage/'official-config-merge.json').read_text())['state'],'complete')
 
+    def test_completed_offline_import_does_not_require_online_signature(self):
+        """新旧离线事务都不能在正常启动时触发在线配置合并。"""
+        stage=self.root/'.winbox-update'/('a'*64);stage.mkdir(parents=True)
+        baseline=self.root/BASELINE;baseline.parent.mkdir(parents=True)
+        atomic_json(baseline,{'version':'2.5.4_alpha','files':[]})
+        before={name:(self.root/'config'/name).read_bytes() for name in CONFIG_NAMES}
+        for legacy in (False,True):
+            journal={'state':'complete','entries':[],'version':'2.5.4_alpha'}
+            if not legacy:journal['source']='offline'
+            atomic_json(stage/'journal.json',journal)
+            atomic_json(stage/'job.json',{'offline_archive':str(self.root/'no-longer-needed.zip')})
+            with self.subTest(legacy=legacy), patch('modules.app_update_services.official_config_install.verify_manifest') as verify:
+                self.assertFalse(apply_completed_update(self.root))
+                verify.assert_not_called()
+        self.assertEqual(before,{name:(self.root/'config'/name).read_bytes() for name in CONFIG_NAMES})
+
+    def test_incomplete_online_evidence_is_not_silently_treated_as_offline(self):
+        """缺少在线签名仍报错，不用忽略文件缺失掩盖损坏的在线记录。"""
+        stage=self.root/'.winbox-update'/('b'*64);stage.mkdir(parents=True)
+        baseline=self.root/BASELINE;baseline.parent.mkdir(parents=True)
+        atomic_json(baseline,{'version':'2.5.4_alpha','files':[]})
+        atomic_json(stage/'journal.json',{'state':'complete','source':'online','entries':[]})
+        with self.assertRaisesRegex(ValueError,'Unsafe or missing'):
+            apply_completed_update(self.root)
+
 
 if __name__=='__main__':unittest.main()

@@ -1,5 +1,6 @@
 """\u8f7b\u91cf\u72ec\u7acb\u66f4\u65b0\u5165\u53e3\uff1b\u7cfb\u7edf\u539f\u751f\u754c\u9762\u4e0e\u4e8b\u52a1\u6838\u5fc3\u4e00\u8d77\u8fd0\u884c\u3002"""
 import json
+import os
 import sys
 from pathlib import Path
 if not getattr(sys,'frozen',False):sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
@@ -15,9 +16,17 @@ def main(argv=None):
     if args==['--self-test-progress']:
         from modules.platform_services.app_update_native import smoke_test
         return smoke_test()
-    if len(args)==2 and args[0]=='--native-worker':
+    if (len(args)==2 and args[0]=='--native-worker') or (
+            len(args)==4 and args[0]=='--native-worker' and args[2]=='--launcher-pid'):
+        if len(args)==4:
+            try:
+                launcher_pid = int(args[3])
+                if launcher_pid <= 0: raise ValueError
+            except ValueError:
+                return 2
+            os.environ['WINBOX_UPDATE_LAUNCHER_PID'] = str(launcher_pid)
         if sys.stdout is None:
-            import ctypes,msvcrt,os
+            import ctypes,msvcrt
             kernel=ctypes.WinDLL('kernel32',use_last_error=True)
             kernel.GetStdHandle.argtypes=[ctypes.c_ulong];kernel.GetStdHandle.restype=ctypes.c_void_p
             handle=kernel.GetStdHandle(0xfffffff5)

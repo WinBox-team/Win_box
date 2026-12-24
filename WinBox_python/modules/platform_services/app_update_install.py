@@ -51,7 +51,8 @@ def prepare_helper(root, stage):
             shutil.copy2(source,target)
 
 
-def launch_helper(root,stage,recover=False,appearance=None,desktop_archive=None):
+def launch_helper(root,stage,recover=False,appearance=None,desktop_archive=None,
+                  offline_archive=None,offline_manifest=None):
     """\u5c06\u5355\u6587\u4ef6\u66f4\u65b0\u5668\u590d\u5236\u5230\u6682\u5b58\u76ee\u5f55\uff0c\u907f\u514d\u9501\u4f4f\u73b0\u5f79\u7a0b\u5e8f\u3002"""
     root=Path(root).resolve(); stage=Path(stage).resolve()
     if not getattr(sys,"frozen",False) or Path(sys.executable).resolve()!=root/"WinBox.exe":
@@ -66,6 +67,16 @@ def launch_helper(root,stage,recover=False,appearance=None,desktop_archive=None)
         if recover or not desktop.is_absolute() or not desktop.is_dir():
             raise ValueError("Invalid desktop archive destination")
         record["desktop_archive"]=str(desktop.resolve())
+    if offline_archive is not None or offline_manifest is not None:
+        package=Path(offline_archive) if offline_archive is not None else Path()
+        verification=Path(offline_manifest) if offline_manifest is not None else Path()
+        if (recover or desktop_archive is not None or not package.is_absolute()
+                or not package.is_file()
+                or (offline_manifest is not None and (not verification.is_absolute() or not verification.is_file()))):
+            raise ValueError("Invalid offline package request")
+        record["offline_archive"]=str(package.resolve())
+        if offline_manifest is not None:
+            record["offline_manifest"]=str(verification.resolve())
     job=stage/"job.json"; atomic_json(job,record)
     env=os.environ.copy(); env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
     from modules.config_services.config_store import user_config_dir

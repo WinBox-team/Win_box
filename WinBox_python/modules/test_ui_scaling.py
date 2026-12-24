@@ -84,6 +84,87 @@ class UiScaleTests(unittest.TestCase):
         self.assertEqual(panel.info_box.font().pointSize(), 13)
         root.deleteLater()
 
+    def test_info_panel_log_collapse_defaults_expanded_and_keeps_logging(self):
+        root = QWidget()
+        panel = InfoPanel(root)
+        self.assertFalse(panel._log_collapsed)
+        self.assertFalse(panel.info_box.isHidden())
+        self.assertFalse(panel.collapse_btn.icon().isNull())
+        panel.append_info("before collapse")
+        panel.collapse_btn.click()
+        self.assertTrue(panel._log_collapsed)
+        self.assertTrue(panel.info_box.isHidden())
+        self.assertEqual(panel.collapse_btn.accessibleName(), "展开日志窗口")
+        panel.append_info("while collapsed")
+        self.assertEqual(len(panel.export_entries()), 2)
+        panel.collapse_btn.click()
+        self.assertFalse(panel._log_collapsed)
+        self.assertFalse(panel.info_box.isHidden())
+        self.assertIn("while collapsed", panel.info_box.toPlainText())
+        root.deleteLater()
+
+    def test_floating_info_panel_collapse_preserves_controls_and_privacy_state(self):
+        root = QWidget()
+        panel = InfoPanel(root, floating_zoom_controls=True)
+        panel.append_info("log entry")
+        panel.collapse_btn.click()
+        self.assertFalse(panel.zoom_overlay.isHidden())
+        self.assertTrue(panel.info_box.viewport().isHidden())
+        panel.set_content_hidden(True)
+        panel.collapse_btn.click()
+        self.assertTrue(panel.info_box.viewport().isHidden())
+        self.assertFalse(panel._log_collapsed)
+        panel.set_content_hidden(False)
+        self.assertFalse(panel.info_box.viewport().isHidden())
+        root.deleteLater()
+
+    def test_info_panel_collapses_horizontally_and_restores_workspace(self):
+        from modules.main_pages.main_page_workspace import create_main_page_workspace
+        root = QWidget()
+        root.resize(900, 500)
+        root.scale_manager = UiScaleManager(100)
+        workspace_parts = create_main_page_workspace(root)
+        workspace = workspace_parts.splitter
+        right_layout = workspace_parts.right_layout
+        toolbar = QPushButton("toolbar", workspace_parts.right_panel)
+        right_layout.addWidget(toolbar)
+        panel = InfoPanel(root, scale_manager=root.scale_manager)
+        right_layout.addWidget(panel, 1)
+        workspace_parts.left_layout.addWidget(QPushButton("table fixture", root))
+        workspace.setSizes([650, 250])
+        root.show()
+        self.app.processEvents()
+        original = workspace.sizes()
+        right = workspace.widget(1)
+
+        for level in (100, 150, 175):
+            root.scale_manager = UiScaleManager(level)
+            panel.refresh_font()
+            panel.collapse_btn.click()
+            self.app.processEvents()
+            self.assertLessEqual(
+                right.width(), root.scale_manager.px(28),
+                f"right panel exceeds its button at {level}%: {workspace.sizes()}",
+            )
+            self.assertGreater(workspace.sizes()[0], original[0])
+            self.assertTrue(toolbar.isHidden())
+            self.assertTrue(panel.info_box.isHidden())
+            self.assertFalse(panel.collapse_btn.isHidden())
+            self.assertEqual(panel.collapse_btn.property("iconPath"), ":/icons/images/icons/cil-chevron-left.png")
+            self.assertLessEqual(panel.collapse_btn.iconSize().width(), root.scale_manager.px(16))
+            button_bottom = panel.collapse_btn.mapTo(right, panel.collapse_btn.rect().bottomRight()).y()
+            self.assertGreaterEqual(button_bottom, right.height() - 2)
+            panel.append_info("logged while panel is collapsed")
+            self.assertIn("logged while panel is collapsed", panel.export_entries()[-1][0])
+
+            panel.collapse_btn.click()
+            self.app.processEvents()
+            self.assertGreater(workspace.sizes()[1], 100)
+            self.assertFalse(toolbar.isHidden())
+            self.assertFalse(panel.info_box.isHidden())
+            self.assertEqual(panel.collapse_btn.property("iconPath"), ":/icons/images/icons/cil-chevron-right.png")
+        root.deleteLater()
+
     def test_popup_checkmark_rendering(self):
         from modules.common_widgets.combo_box import CommonComboBox
         root = QWidget()
@@ -282,7 +363,7 @@ class SettingsScaleTests(unittest.TestCase):
         self.app.processEvents()
         self.addCleanup(self.window.deleteLater)
 
-    def test_save_cancel_reopen(self):
+    def test_autosave_close_reopen(self):
         window = self.window
         self.assertEqual(window.ui_scale_combo.count(), 4)
         self.assertEqual(window.ui_scale_combo.currentData(), 100)
@@ -292,20 +373,42 @@ class SettingsScaleTests(unittest.TestCase):
         window.ui_scale_combo.setCurrentIndex(3)
         self.assertEqual(window.scale_manager.global_scale, 175)
         self.assertEqual(observed[-1], (175, 10))
-        window.reject()
+        # 全局设置即时保存且没有确定/取消按钮，关闭后应保留已选缩放。
+        self.assertTrue(window.button_panel.isHidden())
+        self.assertEqual(self.manager.load().getint("ui", "scale"), 175)
+        window.close_btn.click()
         window.prepare_for_open()
-        self.assertEqual(window.ui_scale_combo.currentData(), 100)
-        self.assertEqual(window.scale_manager.global_scale, 100)
-        self.assertEqual(self.manager.load().getint("ui", "scale"), 96)
+        self.assertEqual(window.ui_scale_combo.currentData(), 175)
+        self.assertEqual(window.scale_manager.global_scale, 175)
         window.ui_scale_combo.setCurrentIndex(2)
-        window._accept_settings()
         self.assertEqual(self.manager.load().getint("ui", "scale"), 150)
         self.assertEqual(self.manager.load().getint("ui", "font_size"), 10)
+        window.close_btn.click()
         window.prepare_for_open()
         self.assertEqual(window.ui_scale_combo.currentData(), 150)
         fresh = self.module.SettingsWindow()
         self.assertEqual(fresh.ui_scale_combo.currentData(), 150)
         fresh.deleteLater()
+
+    def test_cancel_tree_edits_keeps_autosaved_global_scale(self):
+        """取消用户配置只恢复未保存的树缩放，不撤销已保存的全局缩放。"""
+        window = self.window
+        window.ui_scale_combo.setCurrentIndex(window.ui_scale_combo.findData(175))
+        window._select_category(3, animate=False)
+        original_tree_scale = window.software_tree_scale_slider.value()
+        window.software_items_manager.save(window.software_items_manager.load())
+        saved_tree_config = window.software_items_manager.path.read_bytes()
+        window.software_tree_scale_slider.setValue(125 if original_tree_scale != 125 else 150)
+        self.assertTrue(window._user_changes.has_pending())
+        self.assertFalse(window.button_panel.isHidden())
+        window.cancel_btn.click()
+        window.prepare_for_open()
+        self.assertFalse(window._user_changes.has_pending())
+        self.assertEqual(window.software_tree_scale_slider.value(), original_tree_scale)
+        self.assertEqual(window.software_items_manager.path.read_bytes(), saved_tree_config)
+        self.assertEqual(window.ui_scale_combo.currentData(), 175)
+        self.assertEqual(window.scale_manager.global_scale, 175)
+        self.assertEqual(self.manager.load().getint("ui", "scale"), 175)
 
     def test_four_levels_in_both_themes(self):
         from modules.settings_pages.settings_widgets import create_tool_button
@@ -437,9 +540,10 @@ class SettingsScaleTests(unittest.TestCase):
         root.close()
         root.deleteLater()
 
-    def test_embedded_settings_preview_and_cancel(self):
+    def test_embedded_settings_autosave_and_reopen(self):
         from modules.settings_pages.settings_page_host import SettingsPageHost
         root = QWidget()
+        self.addCleanup(root.deleteLater)
         host = SettingsPageHost(root)
         host.resize(1200, 720)
         host.show()
@@ -448,13 +552,21 @@ class SettingsScaleTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(UiScaleManager.for_widget(window.ui_scale_combo).global_scale, 175)
         self.assertIn("width: 19.25px", window.ui_scale_combo.view().styleSheet())
-        window.reject()
+        self.assertEqual(self.manager.load().getint("ui", "scale"), 175)
+        window.close_btn.click()
+        window.prepare_for_open()
+        self.app.processEvents()
+        self.assertEqual(window.ui_scale_combo.currentData(), 175)
+        self.assertEqual(UiScaleManager.for_widget(window.ui_scale_combo).global_scale, 175)
+        self.assertIn("width: 19.25px", window.ui_scale_combo.view().styleSheet())
+        window.ui_scale_combo.setCurrentIndex(window.ui_scale_combo.findData(100))
+        window.close_btn.click()
         window.prepare_for_open()
         self.app.processEvents()
         self.assertEqual(window.ui_scale_combo.currentData(), 100)
         self.assertEqual(UiScaleManager.for_widget(window.ui_scale_combo).global_scale, 100)
+        self.assertEqual(self.manager.load().getint("ui", "scale"), 100)
         self.assertIn("width: 11px", window.ui_scale_combo.view().styleSheet())
-        root.deleteLater()
 
     def test_lazy_command_tabs_follow_text_width(self):
         window = self.window

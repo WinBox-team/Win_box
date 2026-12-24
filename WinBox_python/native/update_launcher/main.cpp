@@ -180,7 +180,8 @@ static void install(Window &s,const std::filesystem::path &job) {
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
         if(!CreatePipe(&read,&write,&sa,0)||!SetHandleInformation(read,HANDLE_FLAG_INHERIT,0))throw std::runtime_error("Unable to create worker pipe");
         auto executable=job.parent_path()/L"WinBoxUpdateWorker.exe";
-        auto command=quote(executable.wstring())+L" --native-worker "+quote(job.wstring());
+        auto command=quote(executable.wstring())+L" --native-worker "+quote(job.wstring())+
+            L" --launcher-pid "+std::to_wstring(GetCurrentProcessId());
         STARTUPINFOW startup{};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESTDHANDLES;startup.hStdOutput=write;startup.hStdError=write;
         startup.hStdInput=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);
         BOOL launched=CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,job.parent_path().c_str(),&startup,&pi);

@@ -28,6 +28,8 @@ def cleanup_retired(root,cancel=lambda:False):
                         return path.read_bytes()
                     journal=json.loads(read('journal.json',8*1024*1024))
                     if journal.get('state')!='complete':continue
+                    from .update_origin import is_offline_stage
+                    if is_offline_stage(stage,journal):continue
                     release=verify_manifest(read('manifest.json',65536),PUBLIC_KEY)
                     if (release.version,release.resource_revision)!=(installed.get('version'),installed.get('resource_revision',0)):continue
                     if release.catalog_sha256!=stage.name:raise ValueError('Maintenance identity mismatch')

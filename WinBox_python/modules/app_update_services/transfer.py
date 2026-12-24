@@ -13,6 +13,66 @@ from .planner import make_plan, preview_plan, sha256_file
 from .manifest import canonical
 
 
+def _content_range_start(value, expected_total):
+    """读取并验证续传响应的 Content-Range 起点与总长度。"""
+    import re
+    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", value or "")
+    if not match:
+        raise ValueError("Update server returned an invalid Content-Range")
+    start, end, total = map(int, match.groups())
+    if start > end or total != expected_total or end != total - 1:
+        raise ValueError("Update server returned an inconsistent Content-Range")
+    return start
+
+
+def _download_blob(session, bridges, channel, base, entry, part, cancel, progress):
+    """按现存 .part 长度继续下载；服务器忽略 Range 时安全地重开文件。"""
+    import requests
+    proxy_url = bridges.http_proxy(channel.proxy_url)
+    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else {}
+    expected = entry["blob_size"]
+    received = part.stat().st_size if part.is_file() else 0
+    if received > expected:
+        part.unlink(missing_ok=True)
+        received = 0
+    headers = {"Accept-Encoding": "identity"}
+    if received:
+        headers["Range"] = f"bytes={received}-"
+    if cancel():
+        raise InterruptedError("Update cancelled")
+    started = time.monotonic()
+    with session.get(base + "/blobs/" + entry["blob_sha256"] + ".z", proxies=proxies,
+                     headers=headers, timeout=(5, 5), stream=True, allow_redirects=False) as response:
+        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise ValueError("Update server changed the byte representation")
+        if received and response.status_code == 206:
+            start = _content_range_start(response.headers.get("Content-Range"), expected)
+            if start != received:
+                raise ValueError("Update server resumed from the wrong byte offset")
+            mode = "ab"
+        elif response.status_code == 200:
+            # A server that ignores Range has returned the full body; never append it.
+            received = 0
+            mode = "wb"
+        else:
+            raise ValueError("Update download HTTP " + str(response.status_code))
+        with part.open(mode) as stream:
+            for block in response.iter_content(65536):
+                if cancel():
+                    raise InterruptedError("Update cancelled")
+                if time.monotonic() - started > 300:
+                    raise ValueError("File download deadline exceeded")
+                if not block:
+                    continue
+                received += len(block)
+                if received > expected:
+                    raise ValueError("Download exceeds signed size")
+                stream.write(block)
+                progress(received)
+    if part.stat().st_size != expected:
+        raise requests.ConnectionError("Update download ended before the signed size")
+
+
 def unpack_blob(source,target,entry,cancel=lambda:False):
     """\u9650\u5b9a\u89e3\u538b\u8f93\u51fa\uff0c\u540c\u65f6\u6821\u9a8c\u538b\u7f29\u5185\u5bb9\u548c\u539f\u6587\u4ef6\u6307\u7eb9\u3002"""
     if source.stat().st_size!=entry["blob_size"] or sha256_file(source,cancel)!=entry["blob_sha256"]:
@@ -105,34 +165,44 @@ class UpdateTransfer(QThread):
                     done+=entry["blob_size"]; self.progress.emit(done,total,entry["path"]); continue
                 compressed=stage/(entry["blob_sha256"]+".z")
                 if not (compressed.is_file() and compressed.stat().st_size==entry["blob_size"] and sha256_file(compressed,self.cancel_event.is_set)==entry["blob_sha256"]):
+                    part=compressed.with_suffix(".part")
+                    if (part.is_file() and part.stat().st_size==entry["blob_size"]
+                            and sha256_file(part,self.cancel_event.is_set)==entry["blob_sha256"]):
+                        part.replace(compressed)
+                if not (compressed.is_file() and compressed.stat().st_size==entry["blob_size"] and sha256_file(compressed,self.cancel_event.is_set)==entry["blob_sha256"]):
                     last=None
+                    last_progress=time.monotonic()
+                    def emit_progress(received):
+                        nonlocal last_progress
+                        now=time.monotonic()
+                        if now-last_progress>=0.1 or received==entry["blob_size"]:
+                            last_progress=now
+                            self.progress.emit(done+received,total,entry["path"])
                     for channel in channels:
-                        proxy_url = bridges.http_proxy(channel.proxy_url)
-                        proxies={"http":proxy_url,"https":proxy_url} if proxy_url else {}
-                        part=compressed.with_suffix(".part"); received=0; start=time.monotonic()
+                        part=compressed.with_suffix(".part")
                         record('download_request',host=endpoint_host(base),route=channel.name,route_id=route_identity(channel.proxy_url),blob=entry['blob_sha256'],expected=entry['blob_size'])
                         try:
-                            with session.get(base+"/blobs/"+entry["blob_sha256"]+".z",proxies=proxies,
-                                             timeout=(5,5),stream=True,allow_redirects=False) as response:
-                                record('download_response',status=response.status_code,blob=entry['blob_sha256'])
-                                if response.status_code!=200: raise ValueError("Update download HTTP "+str(response.status_code))
-                                with part.open("wb") as stream:
-                                    for block in response.iter_content(65536):
-                                        if self.cancel_event.is_set(): raise InterruptedError()
-                                        if time.monotonic()-start>300: raise ValueError("File download deadline exceeded")
-                                        received+=len(block)
-                                        if received>entry["blob_size"]: raise ValueError("Download exceeds signed size")
-                                        stream.write(block)
-                                        if time.monotonic()-self._last_progress>=0.1:
-                                            self._last_progress=time.monotonic()
-                                            self.progress.emit(done+received,total,entry["path"])
+                            _download_blob(
+                                session, bridges, channel, base, entry, part,
+                                self.cancel_event.is_set,
+                                emit_progress,
+                            )
                             part.replace(compressed); last=None; break
                         except requests.exceptions.SSLError: raise
                         except requests.RequestException as exc:
+                            received=part.stat().st_size if part.is_file() else 0
                             record('download_route_failed',route=channel.name,received=received,error_type=type(exc).__name__,chain=exception_chain(exc))
                             last=exc
-                        finally: part.unlink(missing_ok=True)
+                        except ValueError as exc:
+                            # Invalid range metadata or a bad response cannot be appended later.
+                            part.unlink(missing_ok=True)
+                            last=exc
                     if last is not None: raise last
+                    if not compressed.is_file():
+                        raise ValueError("Update blob was not finalized")
+                    if compressed.stat().st_size != entry["blob_size"] or sha256_file(compressed,self.cancel_event.is_set)!=entry["blob_sha256"]:
+                        compressed.unlink(missing_ok=True)
+                        raise ValueError("Resumed update download fingerprint mismatch")
                 unpack_blob(compressed,target,entry,self.cancel_event.is_set)
                 compressed.unlink(missing_ok=True)
                 done+=entry["blob_size"]; self.progress.emit(done,total,entry["path"])

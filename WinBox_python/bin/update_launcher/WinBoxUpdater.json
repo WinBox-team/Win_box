@@ -1,6 +1,6 @@
 {
-  "version": "2.5.3",
-  "source_sha256": "ffa08d0d7495fa90dc963fe815719f2e975dd00e31da7b5f37ae92c789ec15f7",
+  "version": "2.5.4_alpha",
+  "source_sha256": "8b83982b3a75a2650b0319bfb4ed778f57a1e7955a9859e2bd8591eb1cda16aa",
   "builder_sha256": "1d8c1debcad16310fcb2a0597fa4265e130c683a4cd8b93d20507d99c6d1a776",
-  "sha256": "40321ffdf7bf35f7edf403ecdf3c85aa77415754bfb8bab50fe5300fa85824dc"
+  "sha256": "564e0ea25c57c85559cd12fb567fef46d41a17569e110796e5ec4833631cab38"
 }

@@ -101,7 +101,7 @@ class ArchiveTests(unittest.TestCase):
         with ExitStack() as stack:
             for target,kwargs in (
                 ('modules.platform_services.app_update_install.wait_for_parent',{}),
-                ('modules.app_update_services.installer.verify_manifest',{'return_value':SimpleNamespace(catalog_sha256=stage.name)}),
+                ('modules.app_update_services.installer.verify_manifest',{'return_value':SimpleNamespace(catalog_sha256=stage.name,version=self.catalog['version'])}),
                 ('modules.app_update_services.installer.parse_catalog',{'return_value':self.catalog}),
                 ('modules.app_update_services.installer.apply',{'side_effect':install_files}),
                 ('modules.app_update_services.installer.subprocess.run',{'return_value':SimpleNamespace(returncode=0)}),

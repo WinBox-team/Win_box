@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QPlainTextEdit,
+    QSplitter,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
 )
@@ -56,6 +58,14 @@ class InfoPanel(QFrame):
         self._floating_zoom_controls = bool(floating_zoom_controls)
         self._color_success_messages = bool(color_success_messages)
         self._content_hidden = False
+        self._log_collapsed = False
+        self._collapsed_splitter_sizes = None
+        self._collapsed_toolbar_widgets = ()
+        self._collapsed_panel_minimum_width = 0
+        self._collapsed_panel_maximum_width = 16777215
+        self._collapsed_right_panel = None
+        self._zoom_row = None
+        self._collapsed_spacer = None
         self._privacy = controller_for(self)
         self._local_masker = None
         self._entries = deque()
@@ -112,6 +122,13 @@ class InfoPanel(QFrame):
         )
         self.export_btn.clicked.connect(self._export_logs)
         self.visibility_btn = None
+        self.collapse_btn = _create_zoom_button(
+            zoom_parent, ":/icons/images/icons/cil-chevron-double-left.png",
+            "\u6298\u53e0\u65e5\u5fd7\u7a97\u53e3", self._light_theme,
+        )
+        self.collapse_btn.setObjectName("downloadInfoCollapseButton")
+        self.collapse_btn.setCheckable(True)
+        self.collapse_btn.clicked.connect(self.set_log_collapsed)
 
         if self._floating_zoom_controls:
             self.zoom_overlay = QFrame(self.info_box)
@@ -141,6 +158,9 @@ class InfoPanel(QFrame):
             self.export_btn.setParent(self.zoom_overlay)
             self.export_btn.setObjectName("downloadInfoZoomButton")
             zoom_row.addWidget(self.export_btn)
+            self.collapse_btn.setParent(self.zoom_overlay)
+            self.collapse_btn.setObjectName("downloadInfoZoomButton")
+            zoom_row.addWidget(self.collapse_btn)
             self._refresh_visibility_icon()
             self.zoom_overlay.adjustSize()
             self.zoom_overlay.raise_()
@@ -154,7 +174,9 @@ class InfoPanel(QFrame):
             zoom_row.addWidget(self.zoom_out_btn)
             zoom_row.addWidget(self.zoom_in_btn)
             zoom_row.addWidget(self.export_btn)
+            zoom_row.addWidget(self.collapse_btn)
             layout.addLayout(zoom_row)
+        self._zoom_row = zoom_row
 
         self.zoom_out_btn.clicked.connect(lambda: self._change_font_size(-1))
         self.zoom_in_btn.clicked.connect(lambda: self._change_font_size(1))
@@ -163,6 +185,7 @@ class InfoPanel(QFrame):
         # 长任务逐目标播报会无限堆行；保留最近 2000 行，超出时自动丢弃最旧的。
         self.info_box.setMaximumBlockCount(2000)
 
+        self._refresh_log_collapse_icon()
         self._apply_font()
         if self._privacy is not None:
             self._privacy.changed.connect(self._refresh_privacy)
@@ -360,7 +383,7 @@ class InfoPanel(QFrame):
     def set_content_hidden(self, hidden):
         """仅遮住正文视口；文档继续接收消息，按钮与面板尺寸保持可用。"""
         self._content_hidden = bool(hidden)
-        self.info_box.viewport().setVisible(not self._content_hidden)
+        self.info_box.viewport().setVisible(not self._content_hidden and not self._log_collapsed)
         self.info_box.setTextInteractionFlags(Qt.NoTextInteraction if self._content_hidden else self._info_interaction_flags)
         if self._content_hidden:
             cursor = self.info_box.textCursor()
@@ -371,6 +394,126 @@ class InfoPanel(QFrame):
             with QSignalBlocker(self.visibility_btn):
                 self.visibility_btn.setChecked(self._content_hidden)
         self._refresh_visibility_icon()
+
+    def set_log_collapsed(self, collapsed):
+        """沿水平方向收起右侧日志面板；折叠期间仍持续记录消息。"""
+        self._log_collapsed = bool(collapsed)
+        if self._floating_zoom_controls:
+            self.info_box.viewport().setVisible(not self._content_hidden and not self._log_collapsed)
+            if self._log_collapsed:
+                self.info_box.setFixedHeight(self.zoom_overlay.sizeHint().height())
+            else:
+                self.info_box.setMinimumHeight(0)
+                self.info_box.setMaximumHeight(16777215)
+                self.info_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        else:
+            self._set_workspace_collapsed(self._log_collapsed)
+        self.collapse_btn.setChecked(self._log_collapsed)
+        self._refresh_log_collapse_icon()
+        self.layout().activate()
+
+    def _set_workspace_collapsed(self, collapsed):
+        """收起右侧 splitter 面板并保留底部方向按钮，展开时恢复原布局。"""
+        right_panel, splitter = self._workspace_right_panel()
+        if right_panel is None or splitter is None:
+            # 独立使用 InfoPanel 时仍提供正文收起，不依赖主页面双栏布局。
+            self.info_box.setVisible(not collapsed)
+            return
+
+        controls = (self.zoom_out_btn, self.zoom_in_btn, self.visibility_btn, self.export_btn)
+        if collapsed:
+            if self._collapsed_splitter_sizes is None:
+                self._collapsed_splitter_sizes = splitter.sizes()
+                self._collapsed_panel_minimum_width = right_panel.minimumWidth()
+                self._collapsed_panel_maximum_width = right_panel.maximumWidth()
+                toolbar_widgets = []
+                panel_layout = right_panel.layout()
+                if panel_layout is not None:
+                    for index in range(panel_layout.count()):
+                        item = panel_layout.itemAt(index)
+                        if item.widget() is not None and item.widget() is not self:
+                            toolbar_widgets.append(item.widget())
+                        elif item.layout() is not None:
+                            toolbar_widgets.extend(
+                                item.layout().itemAt(child).widget()
+                                for child in range(item.layout().count())
+                                if item.layout().itemAt(child).widget() is not None
+                            )
+                self._collapsed_toolbar_widgets = tuple(toolbar_widgets)
+            for widget in self._collapsed_toolbar_widgets:
+                widget.hide()
+            for button in controls:
+                if button is not None:
+                    button.hide()
+            self.info_box.hide()
+            self.hide()
+            self._zoom_row.removeWidget(self.collapse_btn)
+            self.collapse_btn.setParent(right_panel)
+            self._collapsed_right_panel = right_panel
+            collapsed_width = max(24, self._scale_manager.px(28))
+            self.collapse_btn.setFixedSize(self._scale_manager.px(24), self._scale_manager.px(24))
+            self.collapse_btn.setIconSize(QSize(self._scale_manager.px(16), self._scale_manager.px(16)))
+            right_panel.setFixedWidth(collapsed_width)
+            available = max(collapsed_width, splitter.width() - splitter.handleWidth())
+            splitter.setSizes([max(0, available - collapsed_width), collapsed_width])
+            panel_layout = right_panel.layout()
+            panel_layout.addStretch(1)
+            self._collapsed_spacer = panel_layout.itemAt(panel_layout.count() - 1)
+            panel_layout.addWidget(self.collapse_btn, 0, Qt.AlignHCenter | Qt.AlignBottom)
+            self.collapse_btn.show()
+            self.collapse_btn.raise_()
+        else:
+            panel_layout = right_panel.layout()
+            panel_layout.removeWidget(self.collapse_btn)
+            if self._collapsed_spacer is not None:
+                for index in range(panel_layout.count()):
+                    if panel_layout.itemAt(index) is self._collapsed_spacer:
+                        panel_layout.takeAt(index)
+                        break
+                self._collapsed_spacer = None
+            self.collapse_btn.setParent(self)
+            self._zoom_row.addWidget(self.collapse_btn)
+            self.collapse_btn.setMinimumSize(0, 0)
+            self.collapse_btn.setMaximumSize(16777215, 16777215)
+            right_panel.setMinimumWidth(self._collapsed_panel_minimum_width)
+            right_panel.setMaximumWidth(self._collapsed_panel_maximum_width)
+            for widget in self._collapsed_toolbar_widgets:
+                widget.show()
+            for button in controls:
+                if button is not None:
+                    button.show()
+            self.info_box.show()
+            self.show()
+            if self._collapsed_splitter_sizes:
+                splitter.setSizes(self._collapsed_splitter_sizes)
+            self._collapsed_splitter_sizes = None
+            self._collapsed_toolbar_widgets = ()
+            self._collapsed_right_panel = None
+
+    def _workspace_right_panel(self):
+        """从控件祖先中找到承载本面板的右侧 splitter 页面。"""
+        ancestor = self.parentWidget()
+        while ancestor is not None:
+            if isinstance(ancestor, QSplitter):
+                for index in range(ancestor.count()):
+                    panel = ancestor.widget(index)
+                    if panel is not None and (panel is self or panel.isAncestorOf(self)):
+                        return panel, ancestor
+            ancestor = ancestor.parentWidget()
+        return None, None
+
+    def _refresh_log_collapse_icon(self):
+        """同步折叠按钮图标、说明和无障碍名称。"""
+        if self._log_collapsed:
+            icon_path = ":/icons/images/icons/cil-chevron-left.png"
+            action = "\u5c55\u5f00\u65e5\u5fd7\u7a97\u53e3"
+        else:
+            icon_path = ":/icons/images/icons/cil-chevron-right.png"
+            action = "\u6298\u53e0\u65e5\u5fd7\u7a97\u53e3"
+        self.collapse_btn.setProperty("iconPath", icon_path)
+        self.collapse_btn.setIcon(get_theme_icon(icon_path, self._light_theme))
+        self.collapse_btn.setToolTip(action)
+        self.collapse_btn.setAccessibleName(action)
 
     def _refresh_visibility_icon(self):
         """主题及隐藏状态变化时同步图标、悬停提示与可访问名称。"""
@@ -396,8 +539,15 @@ class InfoPanel(QFrame):
         font_size = max(8, int(body_pt) + self._info_font_delta)
         self.info_box.setFont(QFont("Consolas", font_size))
         scale = self._scale_manager
-        for button in (self.zoom_out_btn, self.zoom_in_btn, self.visibility_btn, self.export_btn):
+        for button in (self.zoom_out_btn, self.zoom_in_btn, self.visibility_btn,
+                       self.export_btn, self.collapse_btn):
             if button is None:
+                continue
+            if button is self.collapse_btn and self._log_collapsed:
+                button.setFixedSize(scale.px(24), scale.px(24))
+                button.setIconSize(QSize(scale.px(16), scale.px(16)))
+                if self._collapsed_right_panel is not None:
+                    self._collapsed_right_panel.setFixedWidth(max(24, scale.px(28)))
                 continue
             icon_size = 18 if button is self.visibility_btn or not self._floating_zoom_controls else 15
             button.setIconSize(QSize(scale.px(icon_size), scale.px(icon_size)))
@@ -416,7 +566,7 @@ class InfoPanel(QFrame):
     def set_light_theme(self, enabled):
         """切换内部主题状态，刷新缩放按钮图标颜色。"""
         self._light_theme = bool(enabled)
-        for btn in (self.zoom_out_btn, self.zoom_in_btn, self.export_btn):
+        for btn in (self.zoom_out_btn, self.zoom_in_btn, self.export_btn, self.collapse_btn):
             icon_path = btn.property("iconPath")
             if icon_path:
                 btn.setIcon(get_theme_icon(icon_path, self._light_theme))

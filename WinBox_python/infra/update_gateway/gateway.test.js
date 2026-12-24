@@ -42,6 +42,25 @@ test("files support streaming, HEAD, ranges and immutable caching",async()=>{
  const partial=await get(file,store,{headers:{Range:"bytes=1-2"}});assert.equal(partial.status,206);assert.equal(partial.headers.get("Content-Range"),"bytes 1-2/7");
  const full=await get(file,store);assert.equal(full.status,200);assert.equal(full.headers.get("Content-Range"),null);
 });
+test("update blobs support partial ranges without changing full downloads",async()=>{
+ const store=env();
+ const key="/blobs/"+"b".repeat(64)+".z";
+ store.UPDATES.get=async(_key,options)=>{
+  if(options?.range) return {...object("ay"),size:7,range:{offset:1,length:2}};
+  return object("payload");
+ };
+ const partial=await get(key,store,{headers:{Range:"bytes=1-2"}});
+ assert.equal(partial.status,206);
+ assert.equal(await partial.text(),"ay");
+ assert.equal(partial.headers.get("Content-Range"),"bytes 1-2/7");
+ assert.equal(partial.headers.get("Content-Length"),"2");
+ assert.equal(partial.headers.get("Accept-Ranges"),"bytes");
+ const full=await get(key,store);
+ assert.equal(full.status,200);
+ assert.equal(await full.text(),"payload");
+ assert.equal(full.headers.get("Content-Range"),null);
+ assert.equal(full.headers.get("Content-Length"),"7");
+});
 test("invalid routes and write methods cannot access R2",async()=>{
  const store=env();for(const path of ["/","/channel/manifest.json","/manifest/","/files/private.pem","/offline/openwrt-common/manifest","/offline/openwrt-capture/manifest",
     "/offline/openwrt-common/files/"+"a".repeat(64)+"/WinBox_OpenWrt_Common_Offline_fixture.zip"])assert.equal((await get(path,store)).status,404);

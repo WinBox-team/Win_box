@@ -13,6 +13,11 @@ def cleanup_stage(stage,remove_metadata=False):
     if stage.is_symlink() or not re.fullmatch("[a-f0-9]{64}",stage.name):raise ValueError("Invalid cache location")
     journal=json.loads((stage/"journal.json").read_text(encoding="utf-8"))
     if journal["state"] not in {"complete","rolled_back"}:return False
+    from .update_origin import is_offline_stage
+    if is_offline_stage(stage,journal):
+        # 重启后回收之前仍被占用的安装器；离线备份继续保留，不走在线验签。
+        from .offline_package import cleanup_offline_stage
+        return cleanup_offline_stage(stage,None)
     release=verify_manifest((stage/"manifest.json").read_bytes(),PUBLIC_KEY)
     if release.catalog_sha256!=stage.name:raise ValueError("Cache identity mismatch")
     catalog=parse_catalog((stage/"catalog.json").read_bytes(),release)
@@ -52,15 +57,17 @@ def prune_completed(root,cancel=lambda:False):
     """Keep the most recent completed update record; retain rollback records."""
     cache=Path(root)/".winbox-update"
     if not cache.is_dir() or (cache/"active.json").exists():return
-    folders=[]
-    for stage in cache.iterdir():
-        if cancel():return
-        if stage.is_dir() and not stage.is_symlink() and re.fullmatch("[a-f0-9]{64}",stage.name) and (stage/"journal.json").is_file():
-            state=json.loads((stage/"journal.json").read_text(encoding="utf-8")).get("state")
-            if state in {"complete","rolled_back"}:folders.append((stage,state))
-    completed_seen = False
-    for stage,state in sorted(folders,key=lambda pair:pair[0].stat().st_mtime,reverse=True):
-        if cancel():return
-        remove_metadata = state == "complete" and completed_seen
-        if state == "complete": completed_seen = True
-        cleanup_stage(stage,remove_metadata=remove_metadata)
+    from modules.platform_services.app_update_maintenance import installation_lock
+    with installation_lock(root):
+        folders=[]
+        for stage in cache.iterdir():
+            if cancel():return
+            if stage.is_dir() and not stage.is_symlink() and re.fullmatch("[a-f0-9]{64}",stage.name) and (stage/"journal.json").is_file():
+                state=json.loads((stage/"journal.json").read_text(encoding="utf-8")).get("state")
+                if state in {"complete","rolled_back"}:folders.append((stage,state))
+        completed_seen = False
+        for stage,state in sorted(folders,key=lambda pair:pair[0].stat().st_mtime,reverse=True):
+            if cancel():return
+            remove_metadata = state == "complete" and completed_seen
+            if state == "complete": completed_seen = True
+            cleanup_stage(stage,remove_metadata=remove_metadata)

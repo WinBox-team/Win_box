@@ -1,6 +1,6 @@
 """\u66f4\u65b0\u4e2d\u5fc3\uff1a\u8de8\u7248\u672c\u8bf4\u660e\u3001\u6587\u4ef6\u8ba1\u5212\u4e0e\u5b89\u5168\u91cd\u542f\u5165\u53e3\u3002"""
 from PySide6.QtCore import Qt,QEvent
-from PySide6.QtWidgets import QApplication,QHBoxLayout,QLabel,QLineEdit,QTextEdit,QWidget,QVBoxLayout
+from PySide6.QtWidgets import QApplication,QFrame,QHBoxLayout,QLabel,QLineEdit,QTextEdit,QWidget,QVBoxLayout,QSizePolicy
 from modules.common_widgets.collapsible_section import CollapsibleSection
 from modules.common_widgets.combo_box import CommonComboBox
 from modules.common_widgets.rounded_progress_bar import RoundedProgressBar
@@ -75,6 +75,7 @@ class AppUpdatePage(QWidget):
         self.progress_label=QLabel(self.update_card);update_layout.addWidget(self.progress_label)
         row=QHBoxLayout()
         self.check_button=create_settings_button("\u68c0\u67e5\u66f4\u65b0",self.update_card,"primary")
+        self.check_button.setProperty("checkUpdateAction", True)
         self.download_button=create_settings_button("\u4e0b\u8f7d\u66f4\u65b0",self.update_card,"secondary")
         self.cancel_button=create_settings_button("\u53d6\u6d88\u4e0b\u8f7d",self.update_card,"secondary")
         self.check_button.clicked.connect(self._check);self.download_button.clicked.connect(self._download)
@@ -132,6 +133,24 @@ class AppUpdatePage(QWidget):
         test_layout.addLayout(access_row)
         cards.addWidget(self.test_card,2)
         layout.addLayout(cards)
+        self.offline_card=QFrame(container)
+        self.offline_card.setObjectName("settingsContentPanel")
+        # 使用真正的公共卡片类型接入明暗主题；垂直按内容取高，不分配多余留白。
+        self.offline_card.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
+        offline_layout=QHBoxLayout(self.offline_card)
+        from modules.ui_scale_manager import UiScaleManager
+        UiScaleManager.for_widget(container).bind_layout(offline_layout,margins=(10,8,10,8),spacing=8)
+        self.offline_title=create_settings_section_title("离线包",self.offline_card)
+        self.offline_title.setProperty("offlinePackageTitle",True)
+        offline_layout.addWidget(self.offline_title,0,Qt.AlignVCenter)
+        offline_layout.addStretch(1)
+        self.export_offline_button=create_settings_button("导出离线包",self.offline_card,"secondary")
+        self.import_offline_button=create_settings_button("导入离线包",self.offline_card,"secondary")
+        self.export_offline_button.clicked.connect(lambda: presenter and presenter.offline_packages.export())
+        self.import_offline_button.clicked.connect(lambda: presenter and presenter.offline_packages.open_import())
+        offline_layout.addWidget(self.export_offline_button,0,Qt.AlignVCenter)
+        offline_layout.addWidget(self.import_offline_button,0,Qt.AlignVCenter)
+        layout.addWidget(self.offline_card)
         self.view_mode=CommonComboBox(container)
         self.view_mode.addItems(["本次全部更新说明","所有正式版本"])
         self.view_mode.currentIndexChanged.connect(self.refresh);layout.addWidget(self.view_mode)
@@ -226,6 +245,7 @@ class AppUpdatePage(QWidget):
             return
         for index,item in enumerate(normalized):
             section=CollapsibleSection(item["title"], expanded=index==0, parent=self.notes_host, animate_initial=False)
+            section.title_label.setObjectName("updateHistoryTitle")
             body=QLabel(item.get("notes",""), section)
             body.setWordWrap(True)
             body.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -239,6 +259,9 @@ class AppUpdatePage(QWidget):
     def refresh(self):
         """\u9875\u9762\u91cd\u5f00\u6216\u5207\u6362\u5386\u53f2\u89c6\u56fe\u53ea\u8bfb\u5185\u5b58\uff0c\u4e0d\u91cd\u590d\u8054\u7f51\u3002"""
         p=self.presenter;release=p.release if p else None;plan=p.plan if p else None;busy=bool(p and p.active)
+        offline_allowed = p is not None and not busy and not p.auto_archive.active
+        self.export_offline_button.setEnabled(offline_allowed)
+        self.import_offline_button.setEnabled(offline_allowed)
         self.package_link_area.setVisible(release is not None)
         package_url=release.url if release else ""
         if self.package_link.text()!=package_url:

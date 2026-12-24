@@ -54,6 +54,23 @@ def windows_update_version_display(node, version, kb):
     return short + "-" + kb if re.fullmatch(r"KB\d{6,8}", kb) else short
 
 
+def partial_result_warning(name, result):
+    """返回部分成功检测的用户提示；成功下载项仍由 result['downloads'] 保留。
+
+    参数：name 是软件下载项名称；result 是版本检测结果。
+    返回值：有单项失败时返回提示文本，否则返回空字符串。副作用：无。
+    """
+
+    failures = result.get("search_failures") if isinstance(result, dict) else None
+    if not isinstance(failures, list) or not failures:
+        return ""
+    total = len(result.get("downloads") or []) + len(failures)
+    notes = str(result.get("notes") or "").strip()
+    if notes:
+        return f"{name}：{notes}"
+    return f"{name}：成功获取 {len(result.get('downloads') or [])}/{total} 个下载链接，失败 {len(failures)} 个。"
+
+
 class DownloadCheckCoordinator:
     """版本检测协调器
 
@@ -406,6 +423,9 @@ class DownloadCheckCoordinator:
             latest_version = result.get("latest_version") or "--"
             current_version = result.get("current_version") or "--"
             download_url = result.get("download_url", "") or ""
+            partial_warning = partial_result_warning(name, result)
+            if partial_warning:
+                page._append_info(partial_warning, level="warning")
             needs_manual_decision = bool(download_url) and (
                 str(current_version).strip() in (
                     "--",

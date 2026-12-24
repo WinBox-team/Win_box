@@ -139,6 +139,10 @@ def apply_completed_update(root):
             journal = json.loads(_read(journal_path, 8_000_000).decode('utf-8'))
             if journal.get('state') != 'complete':
                 continue
+            from .update_origin import is_offline_stage
+            if is_offline_stage(stage, journal):
+                # 离线导入保留本机配置，不存在在线签名配置快照可供合并。
+                continue
             release = verify_manifest(_read(stage / 'manifest.json', 65536), PUBLIC_KEY)
             if (release.version, release.resource_revision) != (installed.get('version'), installed.get('resource_revision', 0)):
                 continue

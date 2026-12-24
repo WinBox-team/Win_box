@@ -84,9 +84,10 @@ def migrate_defaults(root,catalog,current):
             buffer=io.StringIO(); config.write(buffer); pair.write_ini_text(buffer.getvalue())
 
 
-def apply(root,stage,catalog,validate=lambda:None,progress=lambda *_:None,stage_progress=lambda *_:None,prepare=lambda plan:None):
+def apply(root,stage,catalog,validate=lambda:None,progress=lambda *_:None,stage_progress=lambda *_:None,prepare=lambda plan:None,*,source="online"):
     """\u66ff\u6362\u524d\u518d\u6821\u9a8c\u672c\u673a\u72b6\u6001\uff0c\u4efb\u4e00\u9636\u6bb5\u5931\u8d25\u90fd\u56de\u6eda\u3002"""
     root=Path(root); stage=Path(stage)
+    if source not in {"online","offline"}:raise ValueError("Invalid update transaction source")
     if (stage/"journal.json").is_file():
         previous=json.loads((stage/"journal.json").read_text(encoding="utf-8"))
         if previous["state"] not in {"complete","rolled_back"}: rollback(root,stage,stage_progress)
@@ -95,8 +96,8 @@ def apply(root,stage,catalog,validate=lambda:None,progress=lambda *_:None,stage_
     prepare(plan)
     if plan["conflicts"]: raise ValueError("Edited file conflicts: "+", ".join(plan["conflicts"]))
     for item in plan["files"]:
-        source=stage/(item["sha256"]+".file")
-        if not source.is_file() or source.stat().st_size!=item["size"] or sha256_file(source)!=item["sha256"]:
+        staged_file=stage/(item["sha256"]+".file")
+        if not staged_file.is_file() or staged_file.stat().st_size!=item["size"] or sha256_file(staged_file)!=item["sha256"]:
             raise ValueError("Staged file is missing or damaged: "+item["path"])
     entries=[{"path":i["path"],"before":i["before"]} for i in plan["files"]+plan["removed"]]
     entries.append({"path":"baseline","before":None})
@@ -115,7 +116,8 @@ def apply(root,stage,catalog,validate=lambda:None,progress=lambda *_:None,stage_
             entry["before"]=before; shutil.copy2(target,backup/str(index))
             if sha256_file(backup/str(index))!=before: raise ValueError("Backup verification failed")
         stage_progress("backup",index+1,len(entries))
-    journal={"schema":1,"state":"applying","version":catalog["version"],"entries":entries}
+    journal={"schema":1,"state":"applying","version":catalog["version"],"entries":entries,
+             "source":source}
     atomic_json(stage/"journal.json",journal)
     atomic_json(root/".winbox-update/active.json",{"stage":stage.name})
     try:

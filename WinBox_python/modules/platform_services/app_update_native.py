@@ -6,6 +6,7 @@ import threading
 from .native_update_window import NativeUpdateWindow
 
 MESSAGES={'archiving':'正在压缩到桌面…','archive_checking':'正在校验压缩包…','waiting':'\u6b63\u5728\u7b49\u5f85 WinBox \u9000\u51fa\u2026','checking':'\u6b63\u5728\u6838\u5bf9\u66f4\u65b0\u2026',
+          'checking_files':'正在逐项校验离线包…','checking_zip':'正在计算离线包校验值…','staging':'正在准备安装文件…',
           'backup':'\u6b63\u5728\u5907\u4efd\u7a0b\u5e8f\u548c\u7528\u6237\u914d\u7f6e\u2026','installing':'\u6b63\u5728\u5b89\u88c5\u66f4\u65b0\u2026',
           'migrating':'\u6b63\u5728\u4fdd\u7559\u914d\u7f6e\u5e76\u8865\u5145\u65b0\u8bbe\u7f6e\u2026','validating':'\u6b63\u5728\u9a8c\u8bc1\u65b0\u7248\u7a0b\u5e8f\u2026',
           'rollback':'\u6b63\u5728\u6062\u590d\u539f\u6709\u6587\u4ef6\u2026','restarting':'\u6b63\u5728\u91cd\u65b0\u6253\u5f00 WinBox\u2026'}

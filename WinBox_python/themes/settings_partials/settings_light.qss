@@ -179,6 +179,17 @@ QPushButton#settingsToolbarButton:hover {
 	border: 1px solid #4aa3ff;
 }
 
+QPushButton#settingsPrimaryButton[checkUpdateAction="true"] {
+	background-color: #e5f2ff;
+	border: 1px solid #8fc3ed;
+	color: #2d6fae;
+}
+
+QPushButton#settingsPrimaryButton[checkUpdateAction="true"]:hover {
+	background-color: #d9ecff;
+	border: 1px solid #70afe5;
+}
+
 #settingsOkBtn:pressed,
 QPushButton#settingsPrimaryButton:pressed,
 QPushButton#settingsToolbarButton:pressed {
@@ -242,6 +253,11 @@ QPushButton#settingsDangerButton:hover {
 QPushButton#settingsDangerButton:pressed {
 	background-color: #ffd1d8;
 	border: 1px solid #c92d42;
+}
+
+QLabel#updateHistoryTitle {
+	font-size: 13px;
+	font-weight: 500;
 }
 
 #settingsOkBtn:focus,
@@ -808,6 +824,10 @@ QLabel#settingsPageTitle {
 QLabel#settingsSectionTitle {
 	font: 11pt "Microsoft YaHei", "Segoe UI Semibold";
 	color: rgb(24, 28, 36);
+}
+
+QLabel#settingsSectionTitle[offlinePackageTitle="true"] {
+	font-size: 10pt;
 }
 
 QLabel#settingsHint {

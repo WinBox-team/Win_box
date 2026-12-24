@@ -46,6 +46,8 @@ class AppUpdatePresenter(QObject):
         self.download_total = 0
         from .auto_update_archive import AutoUpdateArchive
         self.auto_archive = AutoUpdateArchive(self)
+        from .offline_package_controller import OfflinePackageController
+        self.offline_packages = OfflinePackageController(self)
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
@@ -57,7 +59,8 @@ class AppUpdatePresenter(QObject):
 
     @property
     def active(self):
-        return self.checker.active or self._worker is not None or self._install_worker is not None
+        offline = getattr(self, "offline_packages", None)
+        return self.checker.active or self._worker is not None or self._install_worker is not None or bool(offline and offline.active)
 
     def window_ready(self, firewall_ready=True):
         """\u9632\u706b\u5899\u5c31\u7eea\u540e\u68c0\u67e5\uff0c\u4e0d\u4f7f\u7528\u5ef6\u65f6\u8865\u4e01\u6216\u91cd\u590d\u8f6e\u8be2\u3002"""
@@ -77,7 +80,7 @@ class AppUpdatePresenter(QObject):
 
     def check_manually(self, owner=None, inline=False):
         """\u624b\u52a8\u68c0\u67e5\u4f7f\u7528\u540c\u4e00\u670d\u52a1\uff0c\u5e76\u660e\u786e\u53cd\u9988\u65e0\u65b0\u7248\u6216\u7f51\u7edc\u5931\u8d25\u3002"""
-        if self.runtime._exiting or self._worker is not None or self.auto_archive.active:
+        if self.runtime._exiting or self._worker is not None or self.auto_archive.active or self.offline_packages.active:
             return
         from modules.feature_policy import FeaturePolicy, CAPABILITY_NETWORK_DOWNLOAD
         self._manual_owner = owner
@@ -237,7 +240,18 @@ class AppUpdatePresenter(QObject):
             dialog = ConfirmDialog("就地安装更新", "将直接替换已核对的资源文件，无需重启 WinBox。", owner)
         else:
             dialog = ConfirmDialog("重启并安装更新", "将退出 WinBox，替换已核对的文件后自动重新打开。\n已保存的用户配置和数据会保留；请先保存尚未确认的设置。", owner)
+        from modules.settings_pages.settings_widgets import create_settings_button
+        archive_button = create_settings_button("更新并压缩到桌面", dialog, "secondary")
+        archive_requested = [False]
+        def request_archive():
+            archive_requested[0] = True
+            dialog.accept()
+        archive_button.clicked.connect(request_archive)
+        dialog.button_layout.insertWidget(0, archive_button)
         if not dialog.exec():
+            return
+        if archive_requested[0]:
+            self.auto_archive.start()
             return
         if inplace:
             self.start_inplace_update()
@@ -427,6 +441,7 @@ class AppUpdatePresenter(QObject):
 
     def stop(self):
         """退出时中止检查与就地事务，关闭提示不保留页面引用。"""
+        self.offline_packages.stop()
         self.checker.cancel()
         self.cancel_transfer()
         if self._install_worker is not None:

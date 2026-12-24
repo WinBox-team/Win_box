@@ -32,7 +32,9 @@ export default {
       key = url.pathname.slice(1);
     else return new Response("Not found", {status: 404});
     const isFile = key.startsWith("files/");
-    const ranged = isFile && request.method === "GET" && request.headers.has("Range");
+    const isBlob = key.startsWith("blobs/");
+    // WinBox 自身更新按内容寻址下载 blobs；整包 files 和更新分块都必须支持续传。
+    const ranged = (isFile || isBlob) && request.method === "GET" && request.headers.has("Range");
     const options = ranged ? {range: request.headers} : {};
     const object = request.method === "HEAD"
       ? await env.UPDATES.head(key) : await env.UPDATES.get(key, options);
@@ -45,8 +47,10 @@ export default {
       ? "public, max-age=31536000, immutable" : "public, max-age=300");
     headers.set("Content-Type", isFile ? "application/zip" : key.startsWith("blobs/") ? "application/octet-stream" : "application/json; charset=utf-8");
     headers.set("Content-Length", String(ranged && object.range ? object.range.length : object.size));
-    if (isFile) {
+    if (isFile || isBlob) {
       headers.set("Accept-Ranges", "bytes");
+    }
+    if (isFile) {
       headers.set("Content-Disposition", 'attachment; filename="' + key.split("/").pop() + '"');
     }
     let status = 200;
